@@ -45,9 +45,12 @@ export function retainBoundedChatMessages(
     eira: 0,
   };
   const retainedReversed: BridgeChatMessage[] = [];
+  const seenIds = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
     const ch: ChatChannelId = msg.channel ?? 'mitek_1';
+    if (seenIds.has(msg.id)) continue;
+    seenIds.add(msg.id);
     if (counts[ch] < maxPerChannel) {
       counts[ch] += 1;
       retainedReversed.push(msg);
@@ -71,7 +74,7 @@ export function appendOperatorChatMessage(
     ? (channel === 'all' || channel === 'eira' ? channel : 'linux_shadow_si_vm')
     : channel ?? state.activeChatChannel ?? 'all';
   const userMessage: BridgeChatMessage = {
-    id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `u-${Date.now().toString(36)}-${globalThis.crypto.randomUUID()}`,
     role: 'operator',
     senderName: 'Mateusz Mitek',
     participantId: 'operator',
@@ -131,7 +134,7 @@ export async function processBridgeChatTurn(
   const engineMode: ChatEngineMode = 'builtin';
 
   const userMessage: BridgeChatMessage = options.prePersistedUserMessage ?? {
-    id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `u-${Date.now().toString(36)}-${globalThis.crypto.randomUUID()}`,
     role: 'operator',
     senderName: 'Mateusz Mitek',
     participantId: 'operator',
@@ -295,7 +298,7 @@ export async function processBridgeChatTurn(
     ? buildSuggestedActionsForTurn(cleanText, workingState.vmOs?.sphericalAi)
     : undefined;
   const replyMessages: BridgeChatMessage[] = generatedReplies.map((rep, idx) => ({
-    id: `a-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `a-${Date.now().toString(36)}-${idx}-${globalThis.crypto.randomUUID()}`,
     role: 'subagent',
     senderName: rep.participantId === 'linux_shadow_si_vm' && anastazjaActive ? 'Anastazja_Os · Zintegrowana SI' : rep.senderName,
     participantId: rep.participantId,
