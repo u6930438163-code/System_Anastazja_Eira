@@ -276,7 +276,7 @@ export default function App({ onLogout }: { onLogout: () => void }) {
           <div className="min-w-0">
             <AnastazjaChatPanel
               messages={state.chatMessages}
-              activeChannel={state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'}
+              activeChannel={state.activeChatChannel === 'all' ? 'all' : state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'}
               vmOs={state.vmOs}
               subagent={state.subagent}
               earthUplink={state.earthUplink}
@@ -292,7 +292,7 @@ export default function App({ onLogout }: { onLogout: () => void }) {
               onSend={(text, chatMode, files, channel) =>
                 sendChatMessage(
                   text,
-                  channel ?? (state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'),
+                  channel ?? (state.activeChatChannel === 'all' ? 'all' : state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'),
                   'builtin',
                   chatMode,
                   files,
