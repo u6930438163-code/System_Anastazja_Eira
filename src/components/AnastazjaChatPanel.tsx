@@ -355,18 +355,19 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
         ? 'ml-auto max-w-[88%] border-violet-700/55 bg-violet-950/45 text-slate-100'
         : 'mr-auto max-w-[94%] border-violet-900/45 bg-[#140e24] text-slate-200';
       const senderColor = isOperator ? 'text-fuchsia-200' : 'text-violet-300';
-      const displaySender = msg.senderName;
+      const identity = isOperator && msg.participantId === 'operator' ? 'operator' : msg.role === 'subagent' && msg.participantId === 'eira' ? 'eira' : msg.role === 'subagent' && msg.participantId === 'linux_shadow_si_vm' ? 'anastazja_os' : 'unknown';
+      const displaySender = identity === 'operator' ? 'Mateusz Mitek' : identity === 'eira' ? 'Eira' : identity === 'anastazja_os' ? 'Anastazja_Os' : 'Nierozpoznany nadawca';
 
       return (
         <article
           key={msg.id}
-          data-participant={isOperator ? 'operator' : 'anastazja_os'}
+          data-participant={identity}
           className={`rounded-md border px-4 py-3 text-sm ${cardClass}`}
         >
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span aria-hidden="true" className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${isOperator ? 'border-fuchsia-700/60 bg-fuchsia-950/60 text-fuchsia-200' : 'border-violet-600/60 bg-violet-950/70 text-violet-200'}`}>
-                {isOperator ? (Array.from(msg.senderName.trim())[0]?.toLocaleUpperCase('pl-PL') || 'M') : 'A'}
+                {identity === 'operator' ? 'M' : identity === 'eira' ? 'E' : identity === 'anastazja_os' ? 'A' : '?'}
               </span>
               <span className={`font-semibold ${senderColor}`}>{displaySender}</span>
               {!isOperator && (
