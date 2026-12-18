@@ -297,7 +297,7 @@ export async function processBridgeChatTurn(
   const replyMessages: BridgeChatMessage[] = generatedReplies.map((rep, idx) => ({
     id: `a-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
     role: 'subagent',
-    senderName: anastazjaActive ? 'Anastazja_Os · Zintegrowana SI' : rep.senderName,
+    senderName: rep.participantId === 'linux_shadow_si_vm' && anastazjaActive ? 'Anastazja_Os · Zintegrowana SI' : rep.senderName,
     participantId: rep.participantId,
     channel,
     engineName: anastazjaActive ? 'Anastazja_Os · Algorytm Sferyczno-Punktowy (A100)' : rep.engineName,
