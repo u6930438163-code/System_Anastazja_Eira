@@ -32,12 +32,14 @@ import { sanitizeMarkdownUrl } from '../core/safeMarkdownUrl';
 
 interface AnastazjaChatPanelProps {
   messages: BridgeChatMessage[];
+  activeChannel?: 'all' | 'eira' | 'linux_shadow_si_vm';
+  onSelectChannel?: (channel: 'all' | 'eira' | 'linux_shadow_si_vm') => void;
   vmOs?: ShadowVmOsState;
   subagent?: MitekSubagentState;
   earthUplink?: EarthUplinkState;
   sending: boolean;
   busyAction: string | null;
-  onSend: (text: string, mode?: ChatInteractionMode, files?: File[]) => Promise<boolean>;
+  onSend: (text: string, mode?: ChatInteractionMode, files?: File[], channel?: 'all' | 'eira' | 'linux_shadow_si_vm') => Promise<boolean>;
   onClear: () => void;
   onTogglePin: (messageId: string) => Promise<boolean>;
   onAiAccountAction: (payload: {
@@ -165,6 +167,8 @@ const MessageMarkdown = React.memo(function MessageMarkdown({ content }: { conte
 
 export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
   messages,
+  activeChannel = 'linux_shadow_si_vm',
+  onSelectChannel,
   vmOs,
   subagent,
   earthUplink,
@@ -243,8 +247,8 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
   );
 
   const channelMessages = useMemo(
-    () => messages.filter((m) => m.channel !== 'mitek_1'),
-    [messages],
+    () => messages.filter((m) => (m.channel ?? 'linux_shadow_si_vm') === activeChannel),
+    [messages, activeChannel],
   );
 
   const query = React.useDeferredValue(searchQuery.trim().toLowerCase());
@@ -351,7 +355,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
         ? 'ml-auto max-w-[88%] border-violet-700/55 bg-violet-950/45 text-slate-100'
         : 'mr-auto max-w-[94%] border-violet-900/45 bg-[#140e24] text-slate-200';
       const senderColor = isOperator ? 'text-fuchsia-200' : 'text-violet-300';
-      const displaySender = isOperator ? msg.senderName : 'Anastazja_Os · Zintegrowana SI';
+      const displaySender = msg.senderName;
 
       return (
         <article
@@ -795,7 +799,10 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
                 Czat Operacyjny i Konwersacyjny Anastazja_Os
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400 tabular-nums">
-                <span>Kanał wyłączny: Anastazja_Os (anastazja_ai · UID 1100)</span>
+                <span>{activeChannel === 'all' ? 'Wszyscy' : activeChannel === 'eira' ? 'Eira' : 'Anastazja_Os'}</span>
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Kanały czatu">
+                  {(['all', 'linux_shadow_si_vm', 'eira'] as const).map(channel => <button key={channel} type="button" aria-pressed={activeChannel === channel} onClick={() => onSelectChannel?.(channel)} className={`rounded border px-2 py-1 ${activeChannel === channel ? 'border-violet-500 text-violet-100' : 'border-violet-900/50 text-slate-400'}`}>{channel === 'all' ? 'Wszyscy' : channel === 'eira' ? 'Eira' : 'Anastazja'}</button>)}
+                </div>
                 <span aria-hidden="true">·</span>
                 <span>Algorytm Sferyczny S² + Punkt 0D</span>
                 <span aria-hidden="true">·</span>
