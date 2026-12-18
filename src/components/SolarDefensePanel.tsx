@@ -17,6 +17,7 @@ interface SolarDefensePanelProps {
     offWorldArrivalLockdown?: boolean;
   }) => void;
   onAddUnits: (count: number, options?: { category?: SolarUnitCategory; callsign?: string; sector?: string; orbitAu?: number }) => void;
+  onSyncSshMcp: () => void;
   onUpdateUnitStatus: (unitId: string, status: SolarUnitStatus) => void;
   onTransferUnit: (unitId: string, recipient: string) => void;
   onRecallUnit: (unitId: string) => void;
