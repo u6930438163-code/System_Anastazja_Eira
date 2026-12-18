@@ -28,6 +28,11 @@ const ROLE_LABELS: Record<SolarUnitRole, string> = {
   outer_interceptor: 'Przechwytujący',
   quarantine_picket: 'Pikieta kwarantanny',
   sensor_relay: 'Przekaźnik L2',
+  command_hub: 'Centrum dowodzenia',
+  deep_space_outpost: 'Placówka dalekiego zasięgu',
+  flagship_hyperdrive: 'Okręt flagowy',
+  orbital_station: 'Stacja orbitalna',
+  relay_outpost: 'Placówka przekaźnikowa',
 };
 
 const UNIT_STATUS_LABELS: Record<SolarUnitStatus, string> = {
