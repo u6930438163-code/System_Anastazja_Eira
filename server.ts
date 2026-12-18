@@ -2049,7 +2049,9 @@ async function startServer(): Promise<void> {
     }
     const anastazjaActiveNow = isAnastazjaOsState(bridgeState.vmOs);
     const reqChannel: ChatChannelId = anastazjaActiveNow
-      ? req.body.channel === 'eira' || req.body.targetAi === 'eira'
+      ? req.body.channel === 'all' || req.body.targetAi === 'all'
+        ? 'all'
+        : req.body.channel === 'eira' || req.body.targetAi === 'eira'
         ? 'eira'
         : req.body.channel === 'linux_shadow_si_vm' || req.body.targetAi === 'linux_shadow_si_vm'
           ? 'linux_shadow_si_vm'
