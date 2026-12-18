@@ -42,6 +42,7 @@ export function retainBoundedChatMessages(
     mitek_1: 0,
     linux_shadow_si_vm: 0,
     all: 0,
+    eira: 0,
   };
   const retainedReversed: BridgeChatMessage[] = [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -67,7 +68,7 @@ export function appendOperatorChatMessage(
   const cleanText = rawText.trim();
   const anastazjaMode = isAnastazjaOsState(state.vmOs);
   const targetChannel: ChatChannelId = anastazjaMode
-    ? 'linux_shadow_si_vm'
+    ? (channel === 'all' || channel === 'eira' ? channel : 'linux_shadow_si_vm')
     : channel ?? state.activeChatChannel ?? 'all';
   const userMessage: BridgeChatMessage = {
     id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -121,7 +122,7 @@ export async function processBridgeChatTurn(
   const cleanText = userText.trim();
   const anastazjaInitial = isAnastazjaOsState(state.vmOs);
   const channel: ChatChannelId = anastazjaInitial
-    ? 'linux_shadow_si_vm'
+    ? (options.channel === 'all' || options.channel === 'eira' ? options.channel : 'linux_shadow_si_vm')
     : options.prePersistedUserMessage?.channel ??
       options.channel ??
       state.activeChatChannel ??
@@ -298,7 +299,7 @@ export async function processBridgeChatTurn(
     role: 'subagent',
     senderName: anastazjaActive ? 'Anastazja_Os · Zintegrowana SI' : rep.senderName,
     participantId: rep.participantId,
-    channel: anastazjaActive ? 'linux_shadow_si_vm' : channel,
+    channel,
     engineName: anastazjaActive ? 'Anastazja_Os · Algorytm Sferyczno-Punktowy (A100)' : rep.engineName,
     modelUsed: anastazjaActive ? 'Anastazja_Os · Algorytm Sferyczno-Punktowy (A100)' : rep.engineName,
     ...(anastazjaActive ? { accountUsed: 'anastazja_ai' } : {}),
