@@ -114,6 +114,35 @@ const ACCOUNT_FILE_TABS: { path: AccountFileKey; label: string }[] = [
   { path: '/home/anastazja_ai/sphere-context.json', label: 'sphere-context.json' },
 ];
 
+// Keep Markdown parsing independent of composer edits and sending indicators.
+const MessageMarkdown = React.memo(function MessageMarkdown({ content }: { content: string }) {
+  return <ReactMarkdown
+    remarkPlugins={[remarkGfm]}
+    urlTransform={sanitizeMarkdownUrl}
+    components={{
+      img: ({ alt }) => <span>{alt}</span>,
+      a: ({ href, children }) => {
+        const safeHref = href ? sanitizeMarkdownUrl(href) : '';
+        if (!safeHref) {
+          return <span className="text-slate-400">{children}</span>;
+        }
+        return (
+          <a
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="text-violet-300 underline decoration-violet-500/50 hover:text-violet-200"
+          >
+            {children}
+          </a>
+        );
+      },
+    }}
+  >
+    {content}
+  </ReactMarkdown>;
+});
+
 export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
   messages,
   vmOs,
@@ -144,7 +173,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
       setFileError('');
     } catch (error) { setFileError((error as Error).message); }
   }
-  async function download(file: Attachment) {
+  const download = React.useCallback(async (file: Attachment) => {
     try {
       const response = await shieldFetch('/api/chat/files/' + encodeURIComponent(file.id));
       if (!response.ok) throw Error();
@@ -156,7 +185,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       setFileError('');
     } catch { setFileError('Nie można pobrać pliku. Sprawdź sesję i dostępność załącznika.'); }
-  }
+  }, []);
   const [input, setInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
@@ -198,8 +227,9 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
     [messages],
   );
 
+  const query = React.useDeferredValue(searchQuery.trim().toLowerCase());
   const visibleMessages = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = query;
     return channelMessages.filter((m) => {
       if (filter === 'pinned' && !m.pinned) return false;
       if (
@@ -220,7 +250,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
         (m.actions?.some((a) => a.action.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q)) ?? false)
       );
     });
-  }, [channelMessages, filter, searchQuery]);
+  }, [channelMessages, filter, query]);
 
   const operatorHistory = useMemo(
     () => messages.filter((m) => m.role === 'operator').map((m) => m.content),
@@ -282,7 +312,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
     await onAiAccountAction({ kind: 'note', content: clean });
   };
 
-  const handleCopy = async (id: string, text: string) => {
+  const handleCopy = React.useCallback(async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
@@ -292,7 +322,195 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
     } catch {
       // Ignore clipboard failures
     }
-  };
+  }, []);
+
+  const messageCards = useMemo(() =>
+    visibleMessages.map((msg) => {
+      const isOperator = msg.role === 'operator';
+      const cardClass = isOperator
+        ? 'ml-auto max-w-[88%] border-violet-700/55 bg-violet-950/45 text-slate-100'
+        : 'mr-auto max-w-[94%] border-violet-900/45 bg-[#140e24] text-slate-200';
+      const senderColor = isOperator ? 'text-fuchsia-200' : 'text-violet-300';
+      const displaySender = isOperator ? msg.senderName : 'Anastazja_Os · Zintegrowana SI';
+
+      return (
+        <article
+          key={msg.id}
+          data-participant={isOperator ? 'operator' : 'anastazja_os'}
+          className={`rounded-md border px-4 py-3 text-sm ${cardClass}`}
+        >
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className={`font-semibold ${senderColor}`}>{displaySender}</span>
+              {!isOperator && (
+                <span className="font-mono text-[11px] text-slate-400">
+                  · uid=1100({msg.accountUsed ?? 'anastazja_ai'})
+                </span>
+              )}
+              {msg.pinned && (
+                <span className="font-mono text-[11px] text-amber-300">· Przypięta</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono tabular-nums">
+                {new Date(msg.ts).toLocaleTimeString('pl-PL', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </span>
+              <button
+                type="button"
+                title={msg.pinned ? 'Odepnij wiadomość' : 'Przypnij wiadomość'}
+                aria-label={msg.pinned ? 'Odepnij wiadomość' : 'Przypnij wiadomość'}
+                onClick={() => {
+                  void onTogglePin(msg.id);
+                }}
+                className={`inline-flex cursor-pointer items-center ${
+                  msg.pinned ? 'text-amber-300' : 'text-slate-500 hover:text-violet-200'
+                }`}
+              >
+                <Pin className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Zapisz w pamięci konta anastazja_ai"
+                aria-label="Zapisz treść w pamięci konta anastazja_ai"
+                onClick={() => {
+                  setSelectedFile('/home/anastazja_ai/pinned-notes.md');
+                  void onAiAccountAction({
+                    kind: 'note',
+                    content: msg.content.replace(/\s+/g, ' ').slice(0, 260),
+                  });
+                }}
+                className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-200"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Kopiuj treść"
+                aria-label="Kopiuj treść wiadomości"
+                onClick={() => {
+                  void handleCopy(msg.id, msg.content);
+                }}
+                className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-200"
+              >
+                {copiedId === msg.id ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {isOperator && !msg.attachments?.length && (
+                <button
+                  type="button"
+                  title="Wyślij ponownie"
+                  aria-label="Wyślij polecenie ponownie"
+                  disabled={sending}
+                  onClick={() => {
+                    void onSend(msg.content);
+                  }}
+                  className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-300 disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-w-none break-words text-sm leading-relaxed text-slate-200 [&_blockquote]:my-1.5 [&_blockquote]:rounded [&_blockquote]:border [&_blockquote]:border-violet-900/45 [&_blockquote]:bg-[#0a0715] [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:text-slate-300 [&_code]:font-mono [&_code]:text-violet-300 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-slate-100 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5">
+            {msg.documentExcerpt ? <div className="whitespace-pre-wrap">{msg.content}</div> : <MessageMarkdown content={msg.content} />}
+            {msg.attachments?.map(file => (
+              <button key={file.id} type="button" onClick={() => void download(file)}
+                title={'Pobierz ' + file.name}
+                className="mt-2 flex max-w-full items-center gap-2 rounded-md border border-violet-700/60 bg-violet-950/40 px-2 py-1.5 text-xs text-violet-200 hover:bg-violet-900/50">
+                <Download size={14} className="shrink-0" /><span className="truncate">{file.name}</span>
+                <span className="shrink-0 text-slate-400">{Math.ceil(file.size / 1024)} KB</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Inline Spherical S^2 + 0D Snapshot Telemetry */}
+          {!isOperator && msg.sphericalSnapshot && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-violet-900/35 pt-2 font-mono text-[11px] text-slate-400 tabular-nums">
+              <span>
+                Projekcja #{msg.sphericalSnapshot.totalProjections} · {msg.sphericalSnapshot.dominantNodeLabel} · spójność {msg.sphericalSnapshot.coherencePct.toFixed(1)}% · θ={msg.sphericalSnapshot.thetaDeg}° φ={msg.sphericalSnapshot.phiDeg}° · d=0, Δt=0
+              </span>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => {
+                  void onProjectInSphere(
+                    `Re-rzutowanie z czatu: ${msg.sphericalSnapshot?.dominantNodeLabel ?? 'Sfera S²'}`,
+                  );
+                }}
+                className="cursor-pointer font-sans text-[11px] font-medium text-violet-300 hover:text-violet-100 whitespace-nowrap"
+              >
+                Rzutuj ponownie w S²
+              </button>
+            </div>
+          )}
+
+          {/* Executed System Actions */}
+          {msg.actions && msg.actions.length > 0 && (
+            <div className="mt-2 space-y-1 border-t border-violet-900/35 pt-2">
+              {msg.actions.map((act) => (
+                <div key={act.id} className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]">
+                  <span
+                    className={
+                      act.status === 'ok'
+                        ? 'text-emerald-400'
+                        : act.status === 'blocked'
+                          ? 'text-amber-400'
+                          : 'text-red-400'
+                    }
+                  >
+                    {act.status === 'ok' ? '✓' : act.status === 'blocked' ? '▲' : '✖'} {act.action}
+                  </span>
+                  <span className="font-sans text-slate-400">{act.summary}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Interactive Suggested Action Buttons Inside Messages */}
+          {!isOperator && msg.suggestedActions && msg.suggestedActions.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-violet-900/35 pt-2.5">
+              {msg.suggestedActions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => {
+                    if (act.kind === 'earth' && onNavigateTab && /mapa/i.test(act.label)) {
+                      onNavigateTab('earth');
+                      return;
+                    }
+                    void onSend(act.command);
+                  }}
+                  className="min-h-[34px] cursor-pointer rounded border border-violet-700/50 bg-[#0a0715] px-2.5 py-1 text-xs font-medium text-violet-200 hover:border-violet-500 hover:bg-violet-600/20 whitespace-nowrap disabled:opacity-50"
+                >
+                  {act.label}
+                </button>
+              ))}
+              {onNavigateTab && msg.suggestedActions.some((a) => a.kind === 'earth') && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('earth')}
+                  className="min-h-[34px] cursor-pointer rounded border border-sky-700/50 bg-sky-950/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-900/50 whitespace-nowrap"
+                >
+                  Otwórz moduł Ziemia
+                </button>
+              )}
+            </div>
+          )}
+        </article>
+      );
+    }),
+    [visibleMessages, busyAction, copiedId, sending, onTogglePin, onAiAccountAction, onProjectInSphere,
+      onSend, onNavigateTab, handleCopy, download]);
 
   const sphere = vmOs?.sphericalAi;
   const quickPrompts = MODE_QUICK_PROMPTS[mode];
@@ -632,213 +850,7 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
                 : 'Rozpocznij rozmowę lub użyj polecenia z konta anastazja_ai.'}
             </div>
           ) : (
-            visibleMessages.map((msg) => {
-              const isOperator = msg.role === 'operator';
-              const cardClass = isOperator
-                ? 'ml-auto max-w-[88%] border-violet-700/55 bg-violet-950/45 text-slate-100'
-                : 'mr-auto max-w-[94%] border-violet-900/45 bg-[#140e24] text-slate-200';
-              const senderColor = isOperator ? 'text-fuchsia-200' : 'text-violet-300';
-              const displaySender = isOperator ? msg.senderName : 'Anastazja_Os · Zintegrowana SI';
-
-              return (
-                <article
-                  key={msg.id}
-                  data-participant={isOperator ? 'operator' : 'anastazja_os'}
-                  className={`rounded-md border px-4 py-3 text-sm ${cardClass}`}
-                >
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <span className={`font-semibold ${senderColor}`}>{displaySender}</span>
-                      {!isOperator && (
-                        <span className="font-mono text-[11px] text-slate-400">
-                          · uid=1100({msg.accountUsed ?? 'anastazja_ai'})
-                        </span>
-                      )}
-                      {msg.pinned && (
-                        <span className="font-mono text-[11px] text-amber-300">· Przypięta</span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-mono tabular-nums">
-                        {new Date(msg.ts).toLocaleTimeString('pl-PL', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          second: '2-digit',
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        title={msg.pinned ? 'Odepnij wiadomość' : 'Przypnij wiadomość'}
-                        aria-label={msg.pinned ? 'Odepnij wiadomość' : 'Przypnij wiadomość'}
-                        onClick={() => {
-                          void onTogglePin(msg.id);
-                        }}
-                        className={`inline-flex cursor-pointer items-center ${
-                          msg.pinned ? 'text-amber-300' : 'text-slate-500 hover:text-violet-200'
-                        }`}
-                      >
-                        <Pin className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Zapisz w pamięci konta anastazja_ai"
-                        aria-label="Zapisz treść w pamięci konta anastazja_ai"
-                        onClick={() => {
-                          setSelectedFile('/home/anastazja_ai/pinned-notes.md');
-                          void onAiAccountAction({
-                            kind: 'note',
-                            content: msg.content.replace(/\s+/g, ' ').slice(0, 260),
-                          });
-                        }}
-                        className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-200"
-                      >
-                        <BookmarkPlus className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Kopiuj treść"
-                        aria-label="Kopiuj treść wiadomości"
-                        onClick={() => {
-                          void handleCopy(msg.id, msg.content);
-                        }}
-                        className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-200"
-                      >
-                        {copiedId === msg.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      {isOperator && !msg.attachments?.length && (
-                        <button
-                          type="button"
-                          title="Wyślij ponownie"
-                          aria-label="Wyślij polecenie ponownie"
-                          disabled={sending}
-                          onClick={() => {
-                            void onSend(msg.content);
-                          }}
-                          className="inline-flex cursor-pointer items-center text-slate-500 hover:text-violet-300 disabled:opacity-40"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="max-w-none break-words text-sm leading-relaxed text-slate-200 [&_blockquote]:my-1.5 [&_blockquote]:rounded [&_blockquote]:border [&_blockquote]:border-violet-900/45 [&_blockquote]:bg-[#0a0715] [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:text-slate-300 [&_code]:font-mono [&_code]:text-violet-300 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-slate-100 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5">
-                    {msg.documentExcerpt ? <div className="whitespace-pre-wrap">{msg.content}</div> : <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      urlTransform={sanitizeMarkdownUrl}
-                      components={{
-                        a: ({ href, children }) => {
-                          const safeHref = href ? sanitizeMarkdownUrl(href) : '';
-                          if (!safeHref) {
-                            return <span className="text-slate-400">{children}</span>;
-                          }
-                          return (
-                            <a
-                              href={safeHref}
-                              target="_blank"
-                              rel="noopener noreferrer nofollow"
-                              className="text-violet-300 underline decoration-violet-500/50 hover:text-violet-200"
-                            >
-                              {children}
-                            </a>
-                          );
-                        },
-                      }}
-                    >
-                      {msg.content}
-                    </ReactMarkdown>}
-                    {msg.attachments?.map(file => (
-                      <button key={file.id} type="button" onClick={() => void download(file)}
-                        title={'Pobierz ' + file.name}
-                        className="mt-2 flex max-w-full items-center gap-2 rounded-md border border-violet-700/60 bg-violet-950/40 px-2 py-1.5 text-xs text-violet-200 hover:bg-violet-900/50">
-                        <Download size={14} className="shrink-0" /><span className="truncate">{file.name}</span>
-                        <span className="shrink-0 text-slate-400">{Math.ceil(file.size / 1024)} KB</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Inline Spherical S^2 + 0D Snapshot Telemetry */}
-                  {!isOperator && msg.sphericalSnapshot && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-violet-900/35 pt-2 font-mono text-[11px] text-slate-400 tabular-nums">
-                      <span>
-                        Projekcja #{msg.sphericalSnapshot.totalProjections} · {msg.sphericalSnapshot.dominantNodeLabel} · spójność {msg.sphericalSnapshot.coherencePct.toFixed(1)}% · θ={msg.sphericalSnapshot.thetaDeg}° φ={msg.sphericalSnapshot.phiDeg}° · d=0, Δt=0
-                      </span>
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => {
-                          void onProjectInSphere(
-                            `Re-rzutowanie z czatu: ${msg.sphericalSnapshot?.dominantNodeLabel ?? 'Sfera S²'}`,
-                          );
-                        }}
-                        className="cursor-pointer font-sans text-[11px] font-medium text-violet-300 hover:text-violet-100 whitespace-nowrap"
-                      >
-                        Rzutuj ponownie w S²
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Executed System Actions */}
-                  {msg.actions && msg.actions.length > 0 && (
-                    <div className="mt-2 space-y-1 border-t border-violet-900/35 pt-2">
-                      {msg.actions.map((act) => (
-                        <div key={act.id} className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]">
-                          <span
-                            className={
-                              act.status === 'ok'
-                                ? 'text-emerald-400'
-                                : act.status === 'blocked'
-                                  ? 'text-amber-400'
-                                  : 'text-red-400'
-                            }
-                          >
-                            {act.status === 'ok' ? '✓' : act.status === 'blocked' ? '▲' : '✖'} {act.action}
-                          </span>
-                          <span className="font-sans text-slate-400">{act.summary}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Interactive Suggested Action Buttons Inside Messages */}
-                  {!isOperator && msg.suggestedActions && msg.suggestedActions.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-violet-900/35 pt-2.5">
-                      {msg.suggestedActions.map((act) => (
-                        <button
-                          key={act.id}
-                          type="button"
-                          disabled={sending}
-                          onClick={() => {
-                            if (act.kind === 'earth' && onNavigateTab && /mapa/i.test(act.label)) {
-                              onNavigateTab('earth');
-                              return;
-                            }
-                            void onSend(act.command);
-                          }}
-                          className="min-h-[34px] cursor-pointer rounded border border-violet-700/50 bg-[#0a0715] px-2.5 py-1 text-xs font-medium text-violet-200 hover:border-violet-500 hover:bg-violet-600/20 whitespace-nowrap disabled:opacity-50"
-                        >
-                          {act.label}
-                        </button>
-                      ))}
-                      {onNavigateTab && msg.suggestedActions.some((a) => a.kind === 'earth') && (
-                        <button
-                          type="button"
-                          onClick={() => onNavigateTab('earth')}
-                          className="min-h-[34px] cursor-pointer rounded border border-sky-700/50 bg-sky-950/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-900/50 whitespace-nowrap"
-                        >
-                          Otwórz moduł Ziemia
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </article>
-              );
-            })
+            messageCards
           )}
 
           {sending && (

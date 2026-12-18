@@ -1,3 +1,4 @@
+import { runtimeVault } from './runtimeVault.ts';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { spawn } from 'node:child_process';
@@ -65,6 +66,11 @@ async function start(t: TestContext, env: NodeJS.ProcessEnv = {}, legacy?: strin
   return { origin, request, auth };
 }
 
+function readSavedState(auth: string) {
+  const root = path.resolve(auth, '../..');
+  return runtimeVault(root, { readOnly: true, keyDirectory: path.resolve(root, '../.local/state/anastazja-keys') }).load();
+}
+
 const passcode = () => randomBytes(32).toString('hex');
 
 test('local HTTP and WebSocket enforce ingress, authentication and revocation without host proof', async t => {
@@ -116,7 +122,8 @@ test('local HTTP and WebSocket enforce ingress, authentication and revocation wi
   const air = await request('security/airgap', session, '{"active":true}');
   assert.equal((await air.json()).state.localLockdown.active, true);
   const saved = fs.readFileSync(path.join(path.dirname(auth), 'mitek-bridge-state.json'), 'utf8');
-  assert.equal(JSON.parse(saved).localLockdown.active, true);
+  assert.throws(() => JSON.parse(saved));
+  assert.equal(readSavedState(auth).localLockdown.active, true);
   const chat = await request('chat/send', session, JSON.stringify({ text: 'Ile to 2 + 2?' }));
   assert.equal(chat.status, 200);
   assert.equal((await chat.json()).state.doubleVpn.tunnelActive, false);
@@ -201,8 +208,11 @@ test('chat files are private, locally read and removed on clear', async t => {
   const result = await request(route, session);
   assert.equal(result.status, 200);
   assert.equal(await result.text(), 'Raport testowy 2026');
+  assert.equal(fs.readFileSync(path.resolve(auth, '../../chat-files', id)).includes('Raport testowy 2026'), false);
+  assert.match(JSON.stringify(readSavedState(auth)), /Raport testowy 2026/);
   assert.equal((await request('chat/clear', session, '{}')).status, 200);
   assert.equal((await request(route, session)).status, 404);
+  assert.doesNotMatch(JSON.stringify(readSavedState(auth)), /Raport testowy 2026|Załącznik.txt/);
   assert.equal(fs.existsSync(path.resolve(auth, '../../chat-files', id)), false);
 });
 
@@ -241,3 +251,43 @@ test('auth-mode reports safe non-secret configuration diagnostics in loopback an
   assert.equal(previewBody.remoteAuthRequired, true);
 });
 
+
+test('automatic AI Studio preview cannot create a session or claim the first password without a server secret', async t => {
+  const host = 'ais-dev-abc123def456-920677582370.europe-west2.run.app';
+  const proxy = { 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https', Origin: 'https://' + host };
+  const { request, auth } = await start(t, {
+    K_SERVICE: 'ais-dev-abc123def456', NGINX_PORT: '8080', CONTROL_PLANE_PORT: '8000', APP_URL: proxy.Origin,
+  });
+  const result = await (await request('security/shield/auth-mode', proxy)).json();
+  assert.equal(result.mode, 'token_required');
+  assert.equal(result.setupRequired, true);
+  assert.equal((await request('security/shield/session', proxy, '{}')).status, 401);
+  assert.equal((await request('security/shield/claim', proxy, JSON.stringify({ passcode: passcode() }))).status, 403);
+  assert.equal(fs.existsSync(auth), false);
+});
+
+test('clear erases persisted copies, logout closes the socket and invalidates header and cookie', async t => {
+  const secret = passcode();
+  const { origin, request, auth } = await start(t, { SHADOW_ADMIN_TOKEN: secret });
+  const login = await request('security/shield/session', { Authorization: 'Bearer ' + secret }, '{}');
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const { token } = await login.json();
+  const session = { 'X-Shadow-Session': token };
+  const ws = new WebSocket(origin.replace('http:', 'ws:') + '/ws/live-transmission',
+    ['shadow-session', 'shadow-token.' + token], { origin, headers: { 'User-Agent': 'local-test' } });
+  t.after(() => ws.terminate());
+  await once(ws, 'message', { signal: AbortSignal.timeout(4000) });
+  const marker = randomBytes(10).toString('hex');
+  assert.equal((await request('chat/send', session, JSON.stringify({ text: 'Witaj ' + marker }))).status, 200);
+  assert.ok(JSON.stringify(readSavedState(auth)).includes(marker));
+  assert.equal((await request('chat/clear', session, '{}')).status, 200);
+  assert.equal(JSON.stringify(readSavedState(auth)).includes(marker), false);
+  const closed = once(ws, 'close', { signal: AbortSignal.timeout(4000) });
+  const logout = await request('security/shield/logout', session, '{}');
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('set-cookie')!, /Max-Age=0/);
+  assert.equal((await closed)[0], 4403);
+  assert.equal((await request('bridge/state', session)).status, 403);
+  const restore = await request('security/shield/restore', { Cookie: cookie, 'X-Shadow-Restore': '1' });
+  assert.equal((await restore.json()).authenticated, false);
+});

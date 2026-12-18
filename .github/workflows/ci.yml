@@ -8,25 +8,58 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
-    runs-on: ubuntu-latest
+  checks:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [verify, security, sbom]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.4.5'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: node scripts/scan-repository-secrets.mjs
+      # The repository is public. Do not pass a token to git or any project code.
+      - name: Fetch and verify the event commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c advice.detachedHead=false checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install pinned Node and Bun binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p tools
+          fetch_binary() {
+            local archive="$1" digest="$2" name="$3"
+            curl --fail --silent --show-error --retry 3 --max-time 120 --proto '=https' \
+              "https://registry.npmjs.org/$archive" -o "$name.tgz"
+            test "$(openssl dgst -sha512 -binary "$name.tgz" | openssl base64 -A)" = "$digest"
+            tar -xzf "$name.tgz" -C tools --strip-components=2 "package/bin/$name"
+            chmod 755 "tools/$name"
+          }
+          fetch_binary 'node-linux-x64/-/node-linux-x64-24.24.0.tgz' 'xYN4A7XAcYxmqIBttSk7fqc+bJzsZoID7vOkRt0Q15P21Sjc9NdoOQWk94YYs8LQNaCUhN7P0Kz0quC7Q6+/TA==' node
+          fetch_binary '@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz' 'IWX9BELoGHAUtMonkeSaNaZwXzRk+oDw6Mk+HBFXd3KHYIBNBsIGRupMZPcgNoDbJpLu6gAJjIoIVPZtt1aJ1g==' bun
+          test "$(tools/node --version)" = v24.24.0
+          test "$(tools/bun --version)" = 1.4.5
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run lint
-      - run: bun run test
-      - run: bun run build
-      - run: bash -n scripts/run-double-vpn.sh
-      - run: node scripts/audit-dependencies.mjs
-      - run: node scripts/sbom.mjs > "$RUNNER_TEMP/sbom.cdx.json"
-      - run: sha256sum bun.lock "$RUNNER_TEMP/sbom.cdx.json" dist/index.html dist/assets/*
+      - if: matrix.task == 'verify'
+        run: |
+          node_modules/.bin/tsc --noEmit
+          node --import tsx --test src/core/*.test.ts
+          node_modules/.bin/vite build
+          bash -n scripts/run-double-vpn.sh
+          sha256sum bun.lock dist/index.html dist/assets/*
+      - if: matrix.task == 'sbom'
+        run: |
+          node scripts/sbom.mjs > "$RUNNER_TEMP/sbom.cdx.json"
+          sha256sum bun.lock "$RUNNER_TEMP/sbom.cdx.json"
+      - if: matrix.task == 'security'
+        run: node scripts/audit-dependencies.mjs
+      - if: always() && matrix.task == 'security'
+        run: node scripts/scan-repository-secrets.mjs

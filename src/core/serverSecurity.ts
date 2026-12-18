@@ -63,26 +63,27 @@ export function createIngressPolicy(port: number, isolated: boolean, env: NodeJS
   const vpn = isolated || Boolean(env.SHADOW_VPN_EXIT_IP?.trim()) || env.SHADOW_REQUIRE_DOUBLE_VPN === '1';
   const preview = env.SHADOW_PREVIEW_ORIGIN?.trim() || '';
   const proxy = normalizeIp(env.SHADOW_PREVIEW_PROXY_IP?.trim());
-  const remote = vpn || Boolean(preview || env.SHADOW_PREVIEW_PROXY_IP?.trim());
+  const customProxy = Boolean(preview || env.SHADOW_PREVIEW_PROXY_IP?.trim());
+  const aistudioOrigins = !vpn && !customProxy ? detectAiStudioPreviewOrigins(env) : [];
+  const aistudioPreview = aistudioOrigins.length > 0;
+  const remote = vpn || customProxy || aistudioPreview;
   const strongToken = /^[!-~]{32,256}$/.test(env.SHADOW_ADMIN_TOKEN?.trim() || '');
   if (env.SHADOW_ADMIN_TOKEN?.trim() && !remote && !/^[!-~]{12,256}$/.test(env.SHADOW_ADMIN_TOKEN.trim())) {
     throw new Error('Use a random local SHADOW_ADMIN_TOKEN (12-256 ASCII characters).');
   }
-  if (remote && !strongToken) throw new Error('Remote access requires a random SHADOW_ADMIN_TOKEN (32-256 ASCII characters).');
+  if (remote && !aistudioPreview && !strongToken) throw new Error('Remote access requires a random SHADOW_ADMIN_TOKEN (32-256 ASCII characters).');
   if (vpn && (preview || proxy)) throw new Error('VPN and preview ingress are mutually exclusive.');
   if (vpn && (!isolated || !isValidExit(env.SHADOW_VPN_EXIT_IP))) {
     throw new Error('VPN access requires host isolation and SHADOW_VPN_EXIT_IP.');
   }
-  if (remote && !vpn && (!preview || !proxy || ['0.0.0.0', '::'].includes(proxy))) {
+  if (customProxy && (!preview || !proxy || ['0.0.0.0', '::'].includes(proxy))) {
     throw new Error('Preview requires SHADOW_PREVIEW_ORIGIN and SHADOW_PREVIEW_PROXY_IP.');
   }
   const expected = preview ? previewOrigin(preview) : null;
-  const aistudioOrigins = !remote ? detectAiStudioPreviewOrigins(env) : [];
-  const aistudioPreview = aistudioOrigins.length > 0;
   const matchesVpnExit = createVpnIngress(env.SHADOW_VPN_EXIT_IP, strongToken);
   const localProxy = proxy === '127.0.0.1' || proxy === '::1';
   const address = vpn ? normalizeIp(env.SHADOW_VPN_EXIT_IP?.trim()) : proxy;
-  const bind = !remote ? '127.0.0.1' : localProxy ? proxy! : address?.includes(':') ? '::' : '0.0.0.0';
+  const bind = !remote || aistudioPreview ? '127.0.0.1' : localProxy ? proxy! : address?.includes(':') ? '::' : '0.0.0.0';
 
   function originFor(req: Peer): string | null {
     const host = req.headers.host?.toLowerCase();
@@ -130,7 +131,7 @@ export function createIngressPolicy(port: number, isolated: boolean, env: NodeJS
   }
 
   return {
-    bind, vpn, remote, preview: Boolean(expected) || aistudioPreview, aistudioPreview,
+    bind, vpn, remote, setupRequired: remote && !strongToken, preview: Boolean(expected) || aistudioPreview, aistudioPreview,
     allows(req: Peer, requireOrigin = false): boolean {
       const expectedOrigin = originFor(req);
       const origin = req.headers.origin;

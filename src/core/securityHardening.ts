@@ -147,7 +147,10 @@ export interface BlockedConnectionAttempt {
   clientKey: string;
 }
 
+export const OPERATOR_IDLE_MS = 30 * 60 * 1000;
+
 export interface OperatorShieldSession {
+  lastActivityMs: number;
   sessionId: string;
   label: string;
   issuedAtMs: number;
@@ -295,7 +298,7 @@ export class AntiEavesdropShield {
 
   private pruneExpired(nowMs: number): void {
     for (const [id, sess] of this.sessions.entries()) {
-      if (sess.expiresAtMs <= nowMs || sess.keyEpoch !== this.keyEpoch) {
+      if (sess.expiresAtMs <= nowMs || nowMs - sess.lastActivityMs >= OPERATOR_IDLE_MS || sess.keyEpoch !== this.keyEpoch) {
         this.sessions.delete(id);
       }
     }
@@ -326,6 +329,7 @@ export class AntiEavesdropShield {
       sessionId,
       label: (input.label || 'Operator Konsoli').slice(0, 48),
       issuedAtMs: nowMs,
+      lastActivityMs: nowMs,
       expiresAtMs,
       keyEpoch: this.keyEpoch,
       ipKey: input.ipKey.slice(0, 64),
@@ -448,6 +452,14 @@ export class AntiEavesdropShield {
     }
 
     return { valid: true, session, reason: 'Zweryfikowana sesja operatora.' };
+  }
+
+  public revokeSession(sessionId: string): void {
+    this.sessions.delete(sessionId);
+    if (this.pinnedSessionId === sessionId) {
+      this.pinnedSessionId = null;
+      this.exclusiveSessionLock = this.enforceSingleOperator;
+    }
   }
 
   public isSessionLive(sessionId: string | null | undefined, nowMs = Date.now()): boolean {
@@ -760,8 +772,8 @@ export function applyHardenedSecurityHeaders(
       "form-action 'self'",
       "object-src 'none'",
       scriptSrc,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' data: https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data:",
       "img-src 'self' data: blob:",
       "media-src 'self' data: blob:",
       "connect-src 'self'",

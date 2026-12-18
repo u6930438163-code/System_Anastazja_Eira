@@ -31,6 +31,10 @@ export default defineConfig(() => {
             return;
           }
           const distDir = path.resolve(import.meta.dirname, 'dist');
+          const licenses = ['@fontsource/chakra-petch', '@fontsource-variable/jetbrains-mono',
+            '@fontsource-variable/plus-jakarta-sans'].map(name =>
+            fs.readFileSync(path.resolve(import.meta.dirname, 'node_modules', name, 'LICENSE'), 'utf8'));
+          fs.writeFileSync(path.join(distDir, 'font-licenses.txt'), licenses.join('\n\n'));
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -61,7 +65,7 @@ export default defineConfig(() => {
       ],
     },
     server: {
-      fs: { strict: true, deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/encrypted_vault/**', '**/shadow-admin-auth.json'] },
+      fs: { strict: true, deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/chat-files/**', '**/.vault-id', '**/*.aosbak', '**/anastazja-keys/**', '**/encrypted_vault/**', '**/shadow-admin-auth.json'] },
       host: '127.0.0.1',
       cors: false,
       allowedHosts: ['localhost', '127.0.0.1', '::1'],
@@ -71,7 +75,7 @@ export default defineConfig(() => {
         process.env.ENABLE_HMR === 'true'
           ? {
               ignored: [
-                '**/data/**',
+                '**/data/**', '**/chat-files/**', '**/.vault-id', '**/*.aosbak', '**/anastazja-keys/**',
                 '**/.git/**',
                 '**/node_modules/**',
                 '**/dist/**',

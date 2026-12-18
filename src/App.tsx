@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, LogOut } from 'lucide-react';
 import { useAnastazjaBridge } from './hooks/useAnastazjaBridge';
 import { AnastazjaChatPanel } from './components/AnastazjaChatPanel';
 import { DoubleVpnPanel } from './components/DoubleVpnPanel';
@@ -23,7 +23,7 @@ const NAV_TABS: { id: NavTab; label: string }[] = [
   { id: 'hyperstream', label: 'Transmisje Ebon_Hawk' },
 ];
 
-export default function App() {
+export default function App({ onLogout }: { onLogout: () => void }) {
   const [activeTab, setActiveTab] = useState<NavTab>('os');
   const {
     state,
@@ -157,7 +157,7 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
+          <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={Boolean(busyAction)}
@@ -169,6 +169,11 @@ export default function App() {
             <Sparkles className="h-3.5 w-3.5" />
             <span>Impuls Sfery 0D</span>
           </button>
+          <button type="button" onClick={onLogout} aria-label="Wyloguj" title="Wyloguj"
+            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-violet-900/60 text-violet-200 hover:bg-violet-900/40 focus-visible:outline-violet-400">
+            <LogOut aria-hidden="true" className="h-4 w-4" />
+          </button>
+          </div>
         </div>
       </header>
 

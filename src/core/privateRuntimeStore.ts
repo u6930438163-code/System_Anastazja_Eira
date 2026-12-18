@@ -12,10 +12,14 @@ export function ensurePrivateDirectory(directory: string): void {
   }
   // Reject symlinked parents as well; do not chmod unrelated ancestors.
   if (fs.realpathSync(resolved) !== resolved) throw new Error('Runtime directory resolves elsewhere');
-  if (process.platform !== 'win32') fs.chmodSync(resolved, 0o700);
+  if (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o700) fs.chmodSync(resolved, 0o700);
 }
 
 export function readPrivateFile(filename: string, maxBytes: number): string {
+  return readPrivateBytes(filename, maxBytes).toString('utf8');
+}
+
+export function readPrivateBytes(filename: string, maxBytes: number): Buffer {
   const target = path.resolve(filename);
   if (fs.realpathSync(path.dirname(target)) !== path.dirname(target)) throw new Error('Unsafe runtime parent');
   const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -33,11 +37,11 @@ export function readPrivateFile(filename: string, maxBytes: number): string {
       offset += n;
     }
     if (offset !== stat.size) throw new Error('Runtime file changed while reading');
-    return buffer.subarray(0, offset).toString('utf8');
+    return buffer.subarray(0, offset);
   } finally { fs.closeSync(fd); }
 }
 
-export function atomicPrivateWriteFile(filename: string, content: string): void {
+export function atomicPrivateWriteFile(filename: string, content: string | Buffer): void {
   const target = path.resolve(filename);
   ensurePrivateDirectory(path.dirname(target));
   try {

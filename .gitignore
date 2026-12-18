@@ -17,3 +17,8 @@ mitek_1/*-connection.json
 wg*.conf
 public/**/Screenshot_*
 public/**/Screenshot-*
+
+.vault-id
+chat-files/
+*.aosbak
+.playwright-cli/

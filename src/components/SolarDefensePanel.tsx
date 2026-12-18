@@ -265,7 +265,7 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
-              disabled={Boolean(busyAction) || solarDefense.units.length >= 24}
+              disabled={Boolean(busyAction)}
               onClick={() => onAddUnits(1)}
               className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 whitespace-nowrap disabled:opacity-50"
             >
@@ -275,7 +275,7 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
 
             <button
               type="button"
-              disabled={Boolean(busyAction) || solarDefense.units.length >= 24}
+              disabled={Boolean(busyAction)}
               onClick={() => onAddUnits(3)}
               className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-violet-700/70 bg-violet-950/50 px-3 py-2 text-xs font-medium text-violet-200 hover:bg-violet-900/50 whitespace-nowrap disabled:opacity-50"
             >
@@ -491,7 +491,7 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
                         textAnchor={anchor}
                         fill="#94a3b8"
                         fontSize="8.5"
-                        fontFamily="JetBrains Mono, monospace"
+                        fontFamily="JetBrains Mono Variable, monospace"
                       >
                         {ring.label}
                       </text>
@@ -513,49 +513,9 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
               <circle cx="260" cy="220" r="15" fill="none" stroke="#f59e0b" strokeOpacity="0.35" strokeWidth="1.5" />
 
               {/* Deployed Solar Units */}
-              {solarDefense.units.map((unit) => {
-                const r = mapAuToRadius(unit.orbitAu);
-                const rad = (unit.azimuthDeg * Math.PI) / 180;
-                const x = 260 + r * Math.cos(rad);
-                const y = 220 + r * Math.sin(rad);
-                const isSelected = selectedUnit?.id === unit.id;
-                const dotColor =
-                  unit.status === 'transferred'
-                    ? '#f59e0b'
-                    : unit.status === 'maintenance'
-                      ? '#94a3b8'
-                      : unit.status === 'cloaked_standby'
-                        ? '#c084fc'
-                        : '#a855f7';
-                return (
-                  <g
-                    key={unit.id}
-                    transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
-                    className="cursor-pointer"
-                    onClick={() => setSelectedUnitId(unit.id)}
-                  >
-                    {isSelected && (
-                      <circle r="11" fill="none" stroke="#d8b4fe" strokeWidth="1.2" strokeDasharray="2 2" />
-                    )}
-                    <polygon
-                      points="0,-5 4.5,3.5 -4.5,3.5"
-                      fill={dotColor}
-                      stroke="#07050f"
-                      strokeWidth="0.8"
-                    />
-                    <text
-                      x="7"
-                      y="3"
-                      fill={isSelected ? '#faf5ff' : '#cbd5e1'}
-                      fontSize={isSelected ? '10' : '9'}
-                      fontWeight={isSelected ? '700' : '500'}
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {unit.callsign}
-                    </text>
-                  </g>
-                );
-              })}
+              {solarDefense.units.map(unit => (
+                <UnitMarker key={unit.id} unit={unit} isSelected={selectedUnit?.id === unit.id} setSelectedUnitId={setSelectedUnitId} />
+              ))}
             </svg>
           </div>
 
@@ -589,49 +549,9 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-violet-900/35">
-                {solarDefense.units.map((unit) => {
-                  const selected = selectedUnit?.id === unit.id;
-                  return (
-                    <tr
-                      key={unit.id}
-                      onClick={() => setSelectedUnitId(unit.id)}
-                      className={`cursor-pointer transition-colors ${
-                        selected ? 'bg-violet-950/45 text-slate-100' : 'text-slate-300 hover:bg-[#0a0715]'
-                      }`}
-                    >
-                      <td className="py-2 pr-3 font-mono font-semibold text-violet-300 whitespace-nowrap">
-                        {unit.callsign}
-                      </td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{ROLE_LABELS[unit.role]}</td>
-                      <td className="py-2 pr-3">{unit.sector}</td>
-                      <td
-                        className={`py-2 pr-3 ${
-                          unit.status === 'transferred' ? 'font-medium text-amber-300' : 'text-slate-300'
-                        }`}
-                      >
-                        {normalizeCustodianLabel(unit.assignedTo)}
-                      </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums whitespace-nowrap">
-                        {unit.orbitAu.toFixed(2)} AU
-                      </td>
-                      <td className="py-2 font-mono whitespace-nowrap">
-                        <span
-                          className={
-                            unit.status === 'transferred'
-                              ? 'text-amber-400'
-                              : unit.status === 'patrolling'
-                                ? 'text-emerald-400'
-                                : unit.status === 'cloaked_standby'
-                                  ? 'text-violet-300'
-                                  : 'text-slate-400'
-                          }
-                        >
-                          {UNIT_STATUS_LABELS[unit.status]}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {solarDefense.units.map(unit => (
+                  <UnitRow key={unit.id} unit={unit} selected={selectedUnit?.id === unit.id} setSelectedUnitId={setSelectedUnitId} />
+                ))}
               </tbody>
             </table>
           </div>
@@ -676,3 +596,95 @@ export const SolarDefensePanel: React.FC<SolarDefensePanelProps> = ({
     </div>
   );
 };
+
+const UnitMarker = React.memo(function UnitMarker({ unit, isSelected, setSelectedUnitId }: {
+  unit: SolarDefenseUnit;
+  isSelected: boolean;
+  setSelectedUnitId: (id: string) => void;
+}) {
+  const r = mapAuToRadius(unit.orbitAu);
+  const rad = (unit.azimuthDeg * Math.PI) / 180;
+  const x = 260 + r * Math.cos(rad);
+  const y = 220 + r * Math.sin(rad);
+  const dotColor =
+    unit.status === 'transferred'
+      ? '#f59e0b'
+      : unit.status === 'maintenance'
+        ? '#94a3b8'
+        : unit.status === 'cloaked_standby'
+          ? '#c084fc'
+          : '#a855f7';
+  return (
+    <g
+      transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
+      className="cursor-pointer"
+      onClick={() => setSelectedUnitId(unit.id)}
+    >
+      {isSelected && (
+        <circle r="11" fill="none" stroke="#d8b4fe" strokeWidth="1.2" strokeDasharray="2 2" />
+      )}
+      <polygon
+        points="0,-5 4.5,3.5 -4.5,3.5"
+        fill={dotColor}
+        stroke="#07050f"
+        strokeWidth="0.8"
+      />
+      <text
+        x="7"
+        y="3"
+        fill={isSelected ? '#faf5ff' : '#cbd5e1'}
+        fontSize={isSelected ? '10' : '9'}
+        fontWeight={isSelected ? '700' : '500'}
+        fontFamily="JetBrains Mono Variable, monospace"
+      >
+        {unit.callsign}
+      </text>
+    </g>
+  );
+});
+
+const UnitRow = React.memo(function UnitRow({ unit, selected, setSelectedUnitId }: {
+  unit: SolarDefenseUnit;
+  selected: boolean;
+  setSelectedUnitId: (id: string) => void;
+}) {
+  return (
+    <tr
+      onClick={() => setSelectedUnitId(unit.id)}
+      className={`cursor-pointer transition-colors ${
+        selected ? 'bg-violet-950/45 text-slate-100' : 'text-slate-300 hover:bg-[#0a0715]'
+      }`}
+    >
+      <td className="py-2 pr-3 font-mono font-semibold text-violet-300 whitespace-nowrap">
+        {unit.callsign}
+      </td>
+      <td className="py-2 pr-3 whitespace-nowrap">{ROLE_LABELS[unit.role]}</td>
+      <td className="py-2 pr-3">{unit.sector}</td>
+      <td
+        className={`py-2 pr-3 ${
+          unit.status === 'transferred' ? 'font-medium text-amber-300' : 'text-slate-300'
+        }`}
+      >
+        {normalizeCustodianLabel(unit.assignedTo)}
+      </td>
+      <td className="py-2 pr-3 font-mono tabular-nums whitespace-nowrap">
+        {unit.orbitAu.toFixed(2)} AU
+      </td>
+      <td className="py-2 font-mono whitespace-nowrap">
+        <span
+          className={
+            unit.status === 'transferred'
+              ? 'text-amber-400'
+              : unit.status === 'patrolling'
+                ? 'text-emerald-400'
+                : unit.status === 'cloaked_standby'
+                  ? 'text-violet-300'
+                  : 'text-slate-400'
+          }
+        >
+          {UNIT_STATUS_LABELS[unit.status]}
+        </span>
+      </td>
+    </tr>
+  );
+});

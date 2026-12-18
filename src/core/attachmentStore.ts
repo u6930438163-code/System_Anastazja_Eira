@@ -1,3 +1,5 @@
+import { Readable, Transform } from 'node:stream';
+import { runtimeVault } from './runtimeVault.ts';
 import busboy from 'busboy';
 import { pipeline } from 'node:stream/promises';
 import type { Request } from 'express';
@@ -6,7 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { openPromise } from 'yauzl';
+import { openPromise, fromBufferPromise } from 'yauzl';
 import { SaxesParser } from 'saxes';
 import { ensurePrivateDirectory } from './privateRuntimeStore.ts';
 import {
@@ -18,8 +20,8 @@ import {
 } from './chatFiles.ts';
 import { stripUnsafeObjectKeys } from './securityHardening.ts';
 
-export async function docx(file: string) {
-  const zip = await openPromise(file);
+export async function docx(file: string | Buffer) {
+  const zip = await (typeof file === 'string' ? openPromise(file) : fromBufferPromise(file));
   try {
     let count = 0;
     for await (const entry of zip.eachEntry()) {
@@ -51,18 +53,14 @@ export async function docx(file: string) {
   } finally { zip.close(); }
 }
 
-async function extract(file: string, ext: string) {
+async function extract(file: Buffer, ext: string) {
   if (ext === 'docx') return docx(file);
-  const fd = await fs.promises.open(file, 'r');
-  const head = Buffer.alloc(100000);
-  let length;
-  try { length = (await fd.read(head)).bytesRead; } finally { await fd.close(); }
-  const bytes = head.subarray(0, length);
+  const bytes = file.subarray(0, 100000);
   const signatures: Record<string, string> = {
     pdf: '255044462d', jpg: 'ffd8ff', jpeg: 'ffd8ff', png: '89504e470d0a1a0a', webp: '52494646',
   };
   if (!Object.hasOwn(signatures, ext)) {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: length === head.length });
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: bytes.length < file.length });
     if (text.includes('\0')) throw Error();
     return text.slice(0, 100000);
   }
@@ -74,14 +72,15 @@ async function extract(file: string, ext: string) {
   try {
     const run = promisify(execFile)('/usr/bin/prlimit', ['--as=536870912', '--cpu=5', '--', ...args],
       { timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { OMP_THREAD_LIMIT: '1' } });
-    if (run.child.stdin) void pipeline(fs.createReadStream(file), run.child.stdin).catch(() => {});
+    if (run.child.stdin) void pipeline(Readable.from([file]), run.child.stdin).catch(() => {});
     return (await run).stdout.slice(0, 100000);
   } catch { return ''; }
 }
 
 const validId = /^[a-f0-9-]{36}$/;
 type Pending = { meta: Attachment; text: string; temp: string };
-export function attachmentStore(root: string) {
+export const MAX_MULTIPART_BYTES = MAX_CHAT_TOTAL_BYTES + 128 * 1024;
+export function attachmentStore(root: string, vault = runtimeVault(root)) {
   const dir = path.join(root, 'chat-files');
   ensurePrivateDirectory(dir);
   // One application process owns this directory. Remove interrupted uploads on restart.
@@ -101,11 +100,18 @@ export function attachmentStore(root: string) {
         fields: 1,
         fieldSize: 65536,
         files: MAX_CHAT_FILES,
-        fileSize: MAX_CHAT_FILE_BYTES,
+        fileSize: MAX_CHAT_FILE_BYTES + 1,
       },
     });
     const files: Pending[] = [];
-    const writes: Promise<void>[] = [];
+    let received = 0;
+    const transportLimit = new Transform({
+      transform(chunk, _encoding, done) {
+        received += chunk.length;
+        if (received > MAX_MULTIPART_BYTES) return done(Error('Multipart too large'));
+        done(null, chunk);
+      },
+    });
     let metadata = '';
     let totalBytes = 0;
     let failed = false;
@@ -127,39 +133,41 @@ export function attachmentStore(root: string) {
         stream.on('error', () => {}).resume();
         return;
       }
-      let truncated = false;
-      stream.on('limit', () => {
-        truncated = true;
-        failed = true;
-      });
       const meta = { id: randomUUID(), name: info.filename ?? '', size: 0 };
       const temp = location(meta.id) + '.part';
       files.push({ meta, temp, text: '' });
-      const output = fs.createWriteStream(temp, { flags: 'wx', mode: 0o600, flush: true });
-      writes.push(pipeline(stream, output).then(() => {
-        meta.size = output.bytesWritten;
-        totalBytes += meta.size;
-        if (
-          truncated ||
-          !meta.size ||
-          meta.size > MAX_CHAT_FILE_BYTES ||
-          totalBytes > MAX_CHAT_TOTAL_BYTES
-        ) {
+      const chunks: Buffer[] = [];
+      stream.on('error', () => { failed = true; });
+      stream.on('limit', () => { failed = true; });
+      stream.on('data', (chunk: Buffer) => {
+        if (failed) return;
+        meta.size += chunk.length;
+        totalBytes += chunk.length;
+        if (meta.size > MAX_CHAT_FILE_BYTES || totalBytes > MAX_CHAT_TOTAL_BYTES) {
           failed = true;
+          chunks.length = 0;
+          return;
         }
-      }).catch(() => { failed = true; parser.destroy(new Error('Upload failed')); }));
+        chunks.push(chunk);
+      });
+      stream.on('end', () => {
+        if (failed || !meta.size) { failed = true; return; }
+        try {
+          vault.write(temp, Buffer.concat(chunks, meta.size), location(meta.id));
+        } catch { failed = true; }
+        finally { chunks.length = 0; }
+      });
     });
     try {
-      await pipeline(req, parser);
-      await Promise.all(writes);
-      if (failed || !files.length || totalBytes > MAX_CHAT_TOTAL_BYTES) throw Error();
+      await pipeline(req, transportLimit, parser);
+      if (failed || !files.length) throw Error();
       const body = stripUnsafeObjectKeys(JSON.parse(metadata));
       for (const f of files) {
-        f.text = await extract(f.temp, f.meta.name.split('.').pop()!.toLowerCase());
+        f.text = await extract(vault.read(f.temp, MAX_CHAT_FILE_BYTES, location(f.meta.id)), f.meta.name.split('.').pop()!.toLowerCase());
       }
       return { files, body, discard };
     } catch (error) {
-      await Promise.allSettled(writes);
+      failed = true;
       discard();
       throw error;
     }
@@ -170,11 +178,7 @@ export function attachmentStore(root: string) {
       for (const file of files) fs.renameSync(file.temp, location(file.meta.id));
     },
     read(id: string) {
-      const filename = location(id);
-      const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-      const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.nlink !== 1) { fs.closeSync(fd); throw Error(); }
-      return fs.createReadStream(filename, { fd });
+      return Readable.from([vault.read(location(id), MAX_CHAT_FILE_BYTES)]);
     },
     prune(keep: Set<string>) {
       for (const id of fs.readdirSync(dir)) {

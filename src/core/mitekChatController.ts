@@ -1,3 +1,4 @@
+import { purgeChatRecords } from './chatPrivacy.ts';
 import type {
   AiStudioProjectSnapshot,
   BridgeChatMessage,
@@ -159,9 +160,7 @@ export async function processBridgeChatTurn(
   const apiKey = options.apiKey?.trim() || '';
   const networkPermitted =
     !workingState.localLockdown?.active &&
-    (Boolean(workingState.doubleVpn?.tunnelActive) ||
-      Boolean(workingState.doubleVpn?.vpnDisabled) ||
-      workingState.doubleVpn?.enforceDoubleVpnOnly === false);
+    workingState.doubleVpn?.tunnelActive === true && !workingState.doubleVpn.vpnDisabled;
   const canUseNeuralCore = !options.documents && Boolean(apiKey) && networkPermitted;
 
   let generatedReplies: A100EngineReply[];
@@ -184,6 +183,7 @@ export async function processBridgeChatTurn(
     !canUseNeuralCore ||
     Boolean(deterministicPreview && deterministicPreview.matched && !deterministicPreview.partialMatch);
 
+  const usedProvider = canUseNeuralCore && !shouldUseDeterministicFastPath;
   if (options.documents) {
     generatedReplies = [readA100Documents(cleanText, options.documents)];
   } else if (shouldUseDeterministicFastPath) {
@@ -272,7 +272,10 @@ export async function processBridgeChatTurn(
       ...workingState,
       vmOs: {
         ...workingState.vmOs,
-        sphericalAi: evalResult.state,
+        sphericalAi: {
+          ...evalResult.state,
+          lastProjection: { ...evalResult.projection, inputPreview: 'Rozmowa operatora' },
+        },
       },
     };
   }
@@ -280,7 +283,7 @@ export async function processBridgeChatTurn(
   if (anastazjaActive) {
     workingState = recordAiAccountActivity(
       workingState,
-      `Czat z konta anastazja_ai: „${cleanText.replace(/\s+/g, ' ').slice(0, 72)}”`,
+      'Czat z konta anastazja_ai',
       replyTs,
     );
   }
@@ -301,6 +304,7 @@ export async function processBridgeChatTurn(
     ...(anastazjaActive ? { accountUsed: 'anastazja_ai' } : {}),
     ...(sphericalSnapshot ? { sphericalSnapshot } : {}),
     ...(suggestedActions && suggestedActions.length > 0 ? { suggestedActions } : {}),
+    ...(usedProvider ? { providerContext: true as const } : {}),
     ...(options.documents ? { documentExcerpt: true } : {}),
     content: rep.content,
     ts: replyTs,
@@ -325,7 +329,10 @@ export async function processBridgeChatTurn(
     : hasUserMessageAlready
       ? [...baseMessages, ...replyMessages]
       : [...baseMessages, userMessage, ...replyMessages];
-  const retainedMessages = retainBoundedChatMessages(combined);
+  if (clearedChat) workingState = purgeChatRecords(workingState);
+  const retainedMessages = retainBoundedChatMessages(usedProvider
+    ? combined.map(m => m.id === userMessage.id ? { ...m, providerContext: true as const } : m)
+    : combined);
 
   const replyMessage = replyMessages[0];
   return {

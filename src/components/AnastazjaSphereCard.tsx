@@ -246,7 +246,7 @@ export const AnastazjaSphereCard: React.FC<AnastazjaSphereCardProps> = ({
           ctx.fillStyle = fill;
           ctx.fill();
 
-          ctx.font = '600 9.5px JetBrains Mono, ui-monospace, monospace';
+          ctx.font = '600 9.5px JetBrains Mono Variable, ui-monospace, monospace';
           ctx.fillStyle = fill;
           ctx.fillText(label, Math.min(w - 64, pole.sx + 8), Math.max(26, pole.sy - 6));
         }
@@ -287,7 +287,7 @@ export const AnastazjaSphereCard: React.FC<AnastazjaSphereCardProps> = ({
         ctx.fill();
 
         if (w >= 260) {
-          ctx.font = `${isSel ? '600 ' : '500 '}10px JetBrains Mono, ui-monospace, monospace`;
+          ctx.font = `${isSel ? '600 ' : '500 '}10px JetBrains Mono Variable, ui-monospace, monospace`;
           const textW = ctx.measureText(item.node.label).width;
           const boxW = textW + 10;
           const boxH = 16;
@@ -343,7 +343,7 @@ export const AnastazjaSphereCard: React.FC<AnastazjaSphereCardProps> = ({
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = `${lbl.isSel ? '600 ' : '500 '}10px JetBrains Mono, ui-monospace, monospace`;
+        ctx.font = `${lbl.isSel ? '600 ' : '500 '}10px JetBrains Mono Variable, ui-monospace, monospace`;
         ctx.fillStyle = lbl.isSel
           ? '#faf5ff'
           : `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
@@ -351,7 +351,7 @@ export const AnastazjaSphereCard: React.FC<AnastazjaSphereCardProps> = ({
       }
 
       // Corner axiom annotations directly on canvas
-      ctx.font = '10px JetBrains Mono, ui-monospace, monospace';
+      ctx.font = '10px JetBrains Mono Variable, ui-monospace, monospace';
       ctx.fillStyle = 'rgba(216, 180, 254, 0.9)';
       ctx.fillText(`S² · R=${ai.sphereRadius.toFixed(1)} · ${ai.nodes.length} węzłów · spójność ${ai.coherencePct.toFixed(1)}%`, 12, 18);
       ctx.fillStyle = 'rgba(192, 132, 252, 0.85)';

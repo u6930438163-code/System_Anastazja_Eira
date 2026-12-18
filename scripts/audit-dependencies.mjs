@@ -1,15 +1,5 @@
-import fs from 'node:fs/promises';
-// Bun text lockfile permits trailing commas; remove only delimiter commas.
-const lock = JSON.parse((await fs.readFile(new URL('../bun.lock', import.meta.url), 'utf8')).replace(/,\s*([}\]])/g, '$1'));
-const versions = new Map();
-for (const row of Object.values(lock.packages)) {
-  const resolved = row[0];
-  const split = resolved.lastIndexOf('@');
-  if (split <= 0) throw new Error('Unrecognized lockfile entry');
-  const name = resolved.slice(0, split), version = resolved.slice(split + 1);
-  versions.set(resolved, { package: { ecosystem: 'npm', name }, version });
-}
-const queries = [...versions.values()];
+import { inventory } from './dependency-inventory.mjs';
+const queries = inventory().map(({ name, version }) => ({ package: { ecosystem: 'npm', name }, version }));
 const bulk = Object.create(null);
 for (const q of queries) (bulk[q.package.name] ??= []).push(q.version);
 async function post(url, body) {

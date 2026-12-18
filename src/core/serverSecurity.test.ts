@@ -333,7 +333,10 @@ test('AI Studio local container nginx preview is strictly scoped to matching K_S
   };
   const policy = createIngressPolicy(3000, false, aisEnv);
   assert.equal(policy.bind, '127.0.0.1');
-  assert.equal(policy.remote, false);
+  assert.equal(policy.remote, true);
+  assert.equal(policy.setupRequired, true);
+  assert.equal(createIngressPolicy(3000, false, { ...aisEnv, SHADOW_ADMIN_TOKEN: 'a'.repeat(31) }).setupRequired, true);
+  assert.equal(createIngressPolicy(3000, false, { ...aisEnv, SHADOW_ADMIN_TOKEN: admin }).setupRequired, false);
   assert.equal(policy.preview, true);
   assert.equal(policy.aistudioPreview, true);
 
@@ -421,3 +424,11 @@ test('Ebon_Hawk <-> Binarna Hiperprzestrzeń Double VPN configures cleanly and s
 });
 
 
+
+test('passive checks do not extend the operator idle timeout', () => {
+  const shield = new AntiEavesdropShield(4 * 3600000);
+  const nowMs = Date.now();
+  const session = shield.issueSession({ ipKey: '127.0.0.1', nowMs });
+  assert.equal(shield.verifySessionToken(session.token, nowMs + 1799999).valid, true);
+  assert.equal(shield.verifySessionToken(session.token, nowMs + 1800000).valid, false);
+});

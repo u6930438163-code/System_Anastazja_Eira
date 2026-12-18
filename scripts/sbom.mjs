@@ -1,13 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { inventory } from './dependency-inventory.mjs';
 import { randomUUID } from 'node:crypto';
 
-const lock = JSON.parse(readFileSync(new URL('../bun.lock', import.meta.url), 'utf8').replace(/,\s*([}\]])/g, '$1'));
 const components = new Map();
-for (const [resolved] of Object.values(lock.packages)) {
-  const split = resolved.lastIndexOf('@');
-  if (split <= 0) throw Error('Invalid npm dependency');
-  const name = resolved.slice(0, split);
-  const version = resolved.slice(split + 1);
+for (const { name, version } of inventory()) {
   const purl = 'pkg:npm/' + name.replace(/^@/, '%40') + '@' + encodeURIComponent(version);
   components.set(purl, { type: 'library', name, version, purl });
 }

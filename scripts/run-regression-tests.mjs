@@ -5,9 +5,22 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require('/usr/local/share/bun-global/node_modules/playwright-core');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core');
 
-const APP_URL = 'http://127.0.0.1:3000';
+const port = Number(process.env.PORT ?? 3000);
+assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+const APP_URL = 'http://127.0.0.1:' + port;
+const testToken = process.env.SHADOW_TEST_TOKEN;
+delete process.env.SHADOW_TEST_TOKEN;
+assert.ok(testToken, 'Use a disposable local instance with a matching SHADOW_TEST_TOKEN');
+async function openDashboard(page) {
+  await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+  assert.equal(new URL(page.url()).origin, APP_URL);
+  const input = page.getByLabel('Token administratora', { exact: true });
+  await input.fill(testToken);
+  await input.press('Enter');
+  await page.locator('header nav').waitFor({ timeout: 10000 });
+}
 const SCREENSHOT_DIR = path.resolve('.playwright-cli');
 if (!fs.existsSync(SCREENSHOT_DIR)) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -17,13 +30,14 @@ async function runRegressionSuite() {
   console.log('=== STARTING ANASTAZJA_OS REGRESSION SUITE ===');
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: ['--disable-dev-shm-usage'],
   });
 
   try {
     // ---------------------------------------------------------
     // TEST SUITE 1: Desktop, Mobile, Zoom (80%, 100%, 125%, 150%, 200%),
-    // Viewport Resizes, Scrolling, and Navigation across all 6 tabs
+    // Viewport Resizes, Scrolling, and Navigation across all 7 tabs
     // ---------------------------------------------------------
     console.log('\n--- [TEST SUITE 1] Desktop, Mobile, Zoom, Viewport, Navigation ---');
     const context = await browser.newContext({
@@ -46,7 +60,7 @@ async function runRegressionSuite() {
     });
 
     console.log('Navigating to', APP_URL);
-    await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: 15000 });
+    await openDashboard(page);
     await page.waitForTimeout(1000);
 
     // Verify main authenticated view mounted
@@ -150,8 +164,8 @@ async function runRegressionSuite() {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForTimeout(200);
 
-    // Test Navigation across all 6 main tabs
-    console.log('Testing navigation across all 6 tabs...');
+    // Test Navigation across all 7 main tabs
+    console.log('Testing navigation across all 7 tabs...');
     const tabs = [
       { id: 'os', label: 'Anastazja_Os' },
       { id: 'chat', label: 'Czat' },
@@ -159,6 +173,7 @@ async function runRegressionSuite() {
       { id: 'solar', label: 'Obrona Solar' },
       { id: 'vpn', label: 'Sieć i Bezpieczeństwo' },
       { id: 'logs', label: 'Dziennik Systemowy' },
+      { id: 'hyperstream', label: 'Transmisje Ebon_Hawk' },
     ];
 
     for (const tab of tabs) {
@@ -241,7 +256,7 @@ async function runRegressionSuite() {
       if (msg.type() === 'error') offlineConsoleErrors.push(msg.text());
     });
 
-    await offlinePage.goto(APP_URL, { waitUntil: 'networkidle' });
+    await openDashboard(offlinePage);
     await offlinePage.waitForTimeout(500);
 
     console.log('Simulating offline state for 4 seconds...');
@@ -249,12 +264,13 @@ async function runRegressionSuite() {
     await offlinePage.waitForTimeout(4000);
 
     const duringOffline = await offlinePage.evaluate(() => ({
-      hasErrorBoundary: Boolean(document.querySelector('[role="alert"]')),
+      hasErrorBoundary: Boolean(document.querySelector('[data-render-error]')),
       isMounted: Boolean(document.querySelector('header')),
       offlineNoticeVisible: document.body.innerText.includes('Offline') || document.body.innerText.includes('offline'),
     }));
     console.log('During offline state:', duringOffline);
     assert.equal(duringOffline.hasErrorBoundary, false);
+    assert.equal(duringOffline.offlineNoticeVisible, true);
     assert.equal(duringOffline.isMounted, true, 'App header should remain mounted during offline network blip');
 
     console.log('Restoring online state...');
@@ -280,6 +296,8 @@ async function runRegressionSuite() {
     const longContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const longPage = await longContext.newPage();
 
+    let receivedFrames = 0;
+    longPage.on('websocket', ws => ws.on('framereceived', () => { receivedFrames++; }));
     const longConsoleErrors = [];
     const longPageErrors = [];
     longPage.on('console', (msg) => {
@@ -293,7 +311,7 @@ async function runRegressionSuite() {
       console.error('[LONG_OBSERVATION_PAGE_ERROR]', err.message);
     });
 
-    await longPage.goto(APP_URL, { waitUntil: 'networkidle' });
+    await openDashboard(longPage);
     await longPage.waitForTimeout(1000);
 
     // Instrument DOM permanence & reload tracking on window
@@ -341,6 +359,7 @@ async function runRegressionSuite() {
     console.log(`✓ CONTINUOUS OBSERVATION COMPLETED: ${totalObservationSeconds}s elapsed.`);
     console.log(`  Console Errors during observation: ${longConsoleErrors.length}`);
     console.log(`  Page Errors during observation: ${longPageErrors.length}`);
+    assert.ok(receivedFrames > 1, 'Expected live WebSocket traffic');
     assert.equal(longConsoleErrors.length, 0);
     assert.equal(longPageErrors.length, 0);
 

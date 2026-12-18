@@ -318,6 +318,13 @@ export function recordSubagentExecution(
 ): MitekBridgeState {
   const nowIso = entry.nowIso ?? new Date().toISOString();
   const synced = syncSubagentState(state, nowIso);
+  if (entry.channel === 'aistudio_chat') {
+    // Statistics only. Never duplicate a chat turn in the command journal.
+    return {
+      ...synced, syncRevision: synced.syncRevision + 1,
+      subagent: { ...synced.subagent, processedCommandsCount: synced.subagent.processedCommandsCount + 1 },
+    };
+  }
   const activeAgentName = isAnastazjaOsState(synced.vmOs) ? ANASTAZJA_SUBAGENT_NAME : VM_SUBAGENT_NAME;
   const fullReply = (entry.reply ?? entry.summary).slice(0, 2000);
   const record: MitekSubagentCommandRecord = {
@@ -1210,9 +1217,7 @@ export async function executeMitek1SubagentCommand(
   const canUseNeural =
     Boolean(apiKey) &&
     !working.localLockdown?.active &&
-    (Boolean(working.doubleVpn?.tunnelActive) ||
-      Boolean(working.doubleVpn?.vpnDisabled) ||
-      working.doubleVpn?.enforceDoubleVpnOnly === false);
+    working.doubleVpn?.tunnelActive === true && !working.doubleVpn.vpnDisabled;
 
   let replyText = '';
   let actions: BridgeActionRecord[] = [];

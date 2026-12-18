@@ -26,9 +26,9 @@ NODE_ENV=production npm start
 
 Kliknij spinacz przy polu wiadomości, zaznacz wiele plików albo przeciągnij je nad pole. Możesz również wkleić obraz ze schowka. Usuń zbędne pozycje krzyżykiem, wpisz pytanie i kliknij **Wyślij**. Bez pytania silnik pokaże początkowe fragmenty. Pobierz oryginał, klikając nazwę w historii.
 
-Obsługiwane formaty to DOCX, PDF, JPG/JPEG, PNG, WebP, TXT, MD, CSV i JSON. Oryginały trafiają do prywatnego katalogu `chat-files` obok `data`. Aplikacja nie ustawia limitu bajtów pliku ani liczby plików w formularzu. Zasoby serwera, czas sesji, limity proxy i pojemność historii nadal mają znaczenie. A100 wybiera fragmenty na podstawie słów pytania. Dostępność OCR zależy od narzędzi na hoście.
+Obsługiwane formaty to DOCX, PDF, JPG/JPEG, PNG, WebP, TXT, MD, CSV i JSON. Formularz dopuszcza do 10 plików, do 25 MiB na plik i łącznie 50 MiB. Brama powinna przyjąć także do 128 KiB narzutu formularza. Serwer przyjmuje najwyżej dwie wysyłki naraz, kończy odbiór po 120 s lub 45 s bezczynności. OCR zależy od narzędzi hosta.
 
-**Zachowaj własne kopie oryginałów.** Serwer usuwa pliki po usunięciu wiadomości z historii, również po przekroczeniu retencji. Skrypt state-backup.mjs nie archiwizuje katalogu chat-files. Szczegóły instalacji i odzyskiwania znajdują się w instrukcji AI Studio.
+**Zachowaj własne kopie oryginałów.** Serwer usuwa powiązane pliki wraz z wiadomościami, również po przekroczeniu retencji. Wyczyszczenie rozmowy usuwa jej podglądy w historii agenta i dzienniku konta. Zachowuje osobno zapisane notatki oraz istniejące kopie zapasowe. Odtworzenie starej kopii może przywrócić wyczyszczone wiadomości.
 
 ## Dostęp sieciowy
 
@@ -37,14 +37,15 @@ Obsługiwane formaty to DOCX, PDF, JPG/JPEG, PNG, WebP, TXT, MD, CSV i JSON. Ory
 | Lokalny | Bez ustawień zdalnych | Tylko bezpośrednio przez loopback. Bez potwierdzenia hosta działa czat lokalny. |
 | Double VPN | Izolacja Linux, `SHADOW_VPN_EXIT_IP`, `SHADOW_ADMIN_TOKEN` i zbudowany `dist` | Jeden dedykowany adres klienta widziany przez serwer w tunelu. Bez pośrednika. |
 | Podgląd HTTPS | `SHADOW_PREVIEW_ORIGIN`, `SHADOW_PREVIEW_PROXY_IP`, `SHADOW_ADMIN_TOKEN` i zbudowany `dist` | Tylko wskazany serwer proxy oraz dokładny adres aplikacji. |
+| Automatyczny podgląd AI Studio | Rozpoznana domena środowiska, lokalne proxy HTTPS i `SHADOW_ADMIN_TOKEN` | Bez prawidłowego sekretu panel podaje instrukcję konfiguracji, a API odmawia sesji. |
 
-Oba tryby zdalne wymagają tokena o długości od 32 do 256 znaków ASCII bez spacji. Nie można ich łączyć. Serwer odrzuca zdalną konfigurację pierwszego hasła. Kontrola dostępu obejmuje HTTP, sondę stanu i WebSocket. Vite służy wyłącznie do lokalnego programowania.
+Każdy dostęp zdalny wymaga losowego tokenu o długości od 32 do 256 znaków ASCII bez spacji. Ustaw go w sekretach serwera przed udostępnieniem podglądu. Konfiguracja pierwszego hasła jest możliwa tylko bezpośrednio na lokalnym hoście. Tryb Double VPN wyklucza podgląd przez proxy.
 
 ### Podgląd za proxy
 
 Ustaw `SHADOW_PREVIEW_ORIGIN` na pełny origin HTTPS podglądu bez końcowego ukośnika, ścieżki i symboli wieloznacznych. W `SHADOW_PREVIEW_PROXY_IP` wpisz stały adres bezpośredniego, zaufanego proxy. Proxy ma usuwać dostarczone przez klienta nagłówki przekazywania i ustawiać pojedyncze `X-Forwarded-Proto: https`. Powinno zachować publiczny Host lub podać dokładny publiczny `X-Forwarded-Host` przy lokalnym Host. Ogranicz dostęp do portu backendu na zaporze i ustaw uwierzytelnianie na bramie. Nie ufaj współdzielonemu adresowi, za którym inne usługi mogą kontrolować nagłówki.
 
-Osadzanie panelu w ramce dopuszcza tylko własny origin oraz `https://aistudio.google.com` i `https://makersuite.google.com` w trybie podglądu. Jeśli środowisko AI Studio nie zapewnia stałego proxy i zgodnych nagłówków, ten tryb odrzuci żądania. Podgląd nie daje potwierdzenia Double VPN.
+W podglądzie ramki są ograniczone do własnej domeny, `https://aistudio.google.com` i `https://makersuite.google.com`. Podgląd nie daje potwierdzenia Double VPN. Czcionki panelu są dostarczane z aplikacją. Ich licencje znajdują się w `dist/font-licenses.txt`.
 
 ### Dwa tunele WireGuard
 
@@ -61,11 +62,12 @@ Stan na dysku, komendy czatu i przycisk przywracania nie zastępują potwierdzen
 
 ## Dane i sesje
 
-- Aplikacja przechowuje stan, historię rozmów i skróty haseł w `~/.local/state/shadow-si-runtime-mirror` lub katalogu `SHADOW_RUNTIME_STATE_DIR`. Wybierz prywatny katalog poza repozytorium i katalogami udostępnianymi przez serwer. Dane mają prawa 0600, katalogi 0700. Zadbaj o szyfrowanie dysku i kopii zapasowych.
-- Sesja trwa do czterech godzin. Kolejne logowanie lub rotacja kluczy odwołuje wcześniejszy token i stare gniazda. Sesja zależy od bezpośredniego adresu połączenia oraz User-Agent. Za proxy adres identyfikuje pośrednika. Obowiązuje limit 12 prób logowania lub konfiguracji hasła na pięć minut.
+- Ustaw trwały prywatny `SHADOW_RUNTIME_STATE_DIR` poza repozytorium i katalogami publicznymi. Domyślna lokalizacja to `~/.local/state/shadow-si-runtime-mirror`. Aplikacja używa AES-256-GCM z osobnym losowym wektorem dla każdego zapisu stanu, manifestu połączenia i załącznika. Nazwa pliku jest uwierzytelniana. Skrót hasła, pliki konfiguracyjne i raport hosta pozostają odrębnymi plikami prywatnymi. Używaj szyfrowania dysku.
+- **Przed aktualizacją zatrzymaj procesy i wykonaj kopię według instrukcji poniżej.** Pierwszy start serwera lub CLI przekształca dotychczasowe pliki. Klucz powstaje poza katalogiem stanu w `SHADOW_KEY_DIRECTORY`, domyślnie `~/.local/state/anastazja-keys`. Przechowuj go osobno na trwałym nośniku. Zachowaj też plik `.vault-id`. Zastosuj te same ustawienia dla usługi, CLI, MCP i kopii. Utrata klucza wymaga odtworzenia danych z archiwum. Po migracji nie uruchamiaj starszego serwera na tych danych. Pliki mają prawa 0600, katalogi 0700.
+- Sesja trwa do czterech godzin i wygasa po 30 minutach bezczynności. Przycisk **Wyloguj** w nagłówku odwołuje sesję, usuwa ciasteczko i zamyka WebSocket. Limit wynosi 12 prób logowania lub konfiguracji hasła na pięć minut.
 - API wymaga tokena sesji w `X-Shadow-Session`. Klient używa `X-Shadow-Restore: 1` przy odtwarzaniu sesji z ciasteczka HttpOnly. WebSocket wymaga właściwego Origin i podprotokołów `shadow-session` oraz `shadow-token.<token>`. Wyłącz rejestrowanie ciał logowania, Cookie, Authorization, X-Shadow-Session i Sec-WebSocket-Protocol.
 - Lokalny MCP działa przez `node scripts/mcp-stdio.mjs`. Udostępniaj stdio wyłącznie zaufanemu klientowi uruchomionemu na koncie operatora. Narzędzia wykonawcze mogą zmieniać stan aplikacji.
-- Serwer korzysta z lokalnego silnika A100. Do czatu i analizy plików nie podawaj kluczy zewnętrznych modeli.
+- Domyślnie czat jest lokalny. Jeżeli ustawisz `GEMINI_API_KEY` i uruchomisz usługę z potwierdzonym przez host Double VPN, zewnętrzny model może otrzymać bieżące pytanie, podstawowe liczniki Solar i do 16 wcześniejszych nieprzypiętych wiadomości z udanych rozmów z tym modelem na tym kanale. Przy obsłudze dokumentów aplikacja pozostaje lokalna. Załączniki, fragmenty z odczytu, historia lokalna, pliki projektu i dzienniki są wykluczone z kontekstu. Treść wpisana ręcznie w nowym pytaniu jest częścią tego pytania. W trybie poufnym zostaw klucz nieustawiony.
 - W tym wydaniu serwer nie wymaga tokena GitHub ani klucza skarbca. Nie udostępniaj ich procesowi aplikacji. Po podejrzeniu ujawnienia sekretu wymień go u dostawcy i uruchom usługę ponownie.
 
 ## Kontrola zmian
@@ -77,12 +79,14 @@ node scripts/audit-dependencies.mjs
 bash -n scripts/run-double-vpn.sh
 ```
 
-Audyt zależności porównuje wersje z `bun.lock` z OSV oraz rejestrem npm. Skan sekretów sprawdza typowe wzorce w plikach tekstowych. Przed publikacją przejrzyj także multimedia i historię zmian. Testy korzystają z lokalnych procesów i danych testowych. Nie wykonują operacji administratora na sieci hosta.
+Audyt po instalacji porównuje `bun.lock` oraz zainstalowane pakiety zagnieżdżone z OSV i npm. CI rozdziela testy, skan podatności i generowanie CycloneDX na zadania `verify`, `security` i `sbom`. Pobiera konkretny commit z publicznego repozytorium i sprawdza SHA-512 obu narzędzi przed uruchomieniem. Przy zmianie widoczności na prywatną skonfiguruj dostęp tylko do odczytu. Do kontroli przed scaleniem użyj tych trzech nazw zadań w ochronie gałęzi `main`.
+
+Nowy stan Solar zawiera 24 jednostki. Dodawanie i odczyt zachowują większe floty, bez limitu łącznej liczby jednostek. Operację powyżej 1024 nowych jednostek podziel na części. Nadal obowiązuje budżet rozmiaru całego zapisu. Dane istniejącej floty pozostają bez zmian.
 
 ## Zasady bezpieczeństwa i migracja
 
-- Podgląd zdalny wymaga ustawień HTTPS opisanych powyżej. APP_URL, K_SERVICE, NG_ALLOWED_HOSTS i CSP_HEADER_VALUE nie przyznają dostępu. Podgląd w ramce dopuszcza własny origin, AI Studio i MakerSuite. Automatyczne podłączenie agenta przy pierwszym starcie podglądu zostało usunięte.
-- W trybie lokalnym deweloperskim bez rekordu hasła i tokenu nadal działa dostęp loopback bez logowania. Nie używaj go na komputerze współdzielonym. W produkcji skonfiguruj token przed uruchomieniem.
+- Automatyczny podgląd rozpoznaje zgodne metadane środowiska AI Studio i dokładną domenę usługi. Do zalogowania nadal potrzebny jest sekret operatora.
+- Tryb deweloperski wymaga logowania. Na współdzielonym komputerze ustaw token przed pierwszym startem.
 - MCP domyślnie działa tylko do odczytu. Wyłącznie dla zaufanego klienta ustaw SHADOW_MCP_ALLOW_EXECUTE=1 w środowisku procesu MCP. Obejmuje to również starsze aliasy. Odizoluj proces od sekretów i nie udostępniaj stdio przez sieć.
 - Tryb bez VPN w symulacji nie uprawnia do rzeczywistych połączeń. DISABLE_VPN i SHADOW_DISABLE_VPN nie wyłączają kontroli. Wywołania zewnętrzne wymagają potwierdzenia hosta. Kontrola w Node nie zastępuje reguł zapory.
 - Serwer emituje na stderr zdarzenia http_rejected dla 401, 403, 429 i 5xx. Po 60 zdarzeniach na minutę wysyła audit_throttled i pomija dalsze wpisy w tym oknie. Skieruj dziennik do chronionego odbiornika i ustaw alarm na audit_throttled oraz powtarzające się 401. Po podejrzeniu przejęcia zatrzymaj usługę, wymień token i klucze dostawców, sprawdź stan i uruchom ponownie. Restart usuwa sesje z pamięci.
@@ -98,10 +102,10 @@ private=$(mktemp -d "$HOME/anastazja-recovery.XXXXXXXX")
 openssl rand -hex 32 > "$private/recovery.key"
 node scripts/state-backup.mjs backup "${SHADOW_RUNTIME_STATE_DIR:?}" "$private/state.enc" "$private/recovery.key"
 node scripts/state-backup.mjs restore "$private/state.enc" "$private/test-restore" "$private/recovery.key"
-diff -r "$SHADOW_RUNTIME_STATE_DIR/data" "$private/test-restore/data"
+node scripts/state-backup.mjs backup "$private/test-restore" "$private/verified.aosbak" "$private/recovery.key"
 ```
 
-Archiwum AES-256-GCM obejmuje mitek-bridge-state.json i opcjonalny shadow-admin-auth.json. Pozostałe pliki, tokeny środowiskowe oraz konfiguracje VPN wymagają osobnego zabezpieczenia. Katalog testowy zawiera jawne dane. Chroń go jak produkcję. Po weryfikacji przenieś klucz i kopię do oddzielnych lokalizacji. Przy odtwarzaniu wybierz nowy katalog, sprawdź zawartość i zmień SHADOW_RUNTIME_STATE_DIR. Uwzględnij możliwość przywrócenia starszego hasła. Szyfruj także dysk hosta.
+Archiwum v2 chroni stan, rekord hasła i wszystkie załączniki powiązane z historią. Weryfikacja obejmuje każdą część. Brak pliku lub zmiana bajtów przerywa operację. Przywracanie do nowego katalogu tworzy nowy klucz lokalny. Odtwarzanie starszych archiwów v1 działa dla stanów bez odwołań do załączników. Jeżeli v1 pomija wymagane pliki, użyj wcześniejszej wersji narzędzia w katalogu tymczasowym, dołącz oryginalny katalog `chat-files` i wykonaj kopię v2. Chroń klucz odzyskiwania osobno. Sekrety środowiska i konfiguracje VPN wymagają osobnej kopii.
 
 ### Opcjonalna usługa lokalna Linux
 
@@ -115,4 +119,4 @@ W terminalu OS wpisz `/host help`, `/host status` lub `/host report`. Wyniki dot
 
 Serwer i CLI inicjalizują nowy stan tylko przy braku pliku. Uszkodzony JSON, brak sekcji bridge lub doubleVpn oraz plik większy niż 2 MiB zatrzymują wczytywanie. Dotyczy to również starszych plików CLI, które mogły mieć do 4 MiB. Zachowaj oryginał, zatrzymaj procesy zapisujące i odtwórz sprawdzoną kopię w nowym katalogu. Przy przekroczeniu limitu zmniejsz dane na kopii roboczej przed ponownym uruchomieniem.
 
-Zapis stanu odbywa się synchronicznie. Po błędzie zapisu stan w pamięci może różnić się od ostatniego zapisu na dysku. Sprawdź dziennik i miejsce na dysku przed restartem. Odtwarzanie wymaga prywatnego katalogu nadrzędnego. Po przymusowym przerwaniu procesu sprawdź, czy nie pozostał tymczasowy katalog .shadow-restore-* z odszyfrowanymi danymi.
+Aplikacja zapisuje stan atomowo przed potwierdzeniem zmiany. Błąd zapisu przywraca ostatni zatwierdzony stan w pamięci. Sprawdź dziennik, uprawnienia, miejsce na dysku i wielkość danych. Do odtwarzania użyj prywatnego katalogu nadrzędnego. Po przerwaniu operacji sprawdź, czy nie pozostały tymczasowe katalogi kopii lub odzyskiwania.

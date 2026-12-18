@@ -108,6 +108,8 @@ export interface BridgeChatSphericalSnapshot {
 }
 
 export interface BridgeChatMessage {
+  /** Only a completed, file-free provider turn can be reused as provider history. */
+  providerContext?: true;
   attachments?: import('../core/chatFiles').Attachment[];
   documentExcerpt?: boolean;
   id: string;
@@ -678,6 +680,6 @@ export type WsServerMessage =
   | { type: 'sync:init'; clientId: string; state: MitekBridgeState }
   | { type: 'bridge:state'; state: MitekBridgeState }
   | { type: 'chat:append'; message: BridgeChatMessage; state: MitekBridgeState }
-  | { type: 'chat:sync'; chatMessages: BridgeChatMessage[]; state: MitekBridgeState }
+  | { type: 'chat:sync'; chatMessages?: BridgeChatMessage[]; state: MitekBridgeState }
   | { type: 'error'; message: string };
 

@@ -42,6 +42,7 @@ export class AppErrorBoundary extends React.Component<Props, State> {
       return (
         <div
           role="alert"
+          data-render-error="true"
           className="min-h-[280px] w-full bg-[#07050f] text-slate-100 flex items-center justify-center p-6"
         >
           <div className="max-w-md w-full rounded-lg border border-violet-900/55 bg-[#100b1d] p-6 space-y-4">

@@ -4,12 +4,14 @@ import {
   claimOperatorAdminPasscode,
   ensureOperatorShieldSession,
   fetchShieldAuthMode,
-  getOperatorShieldSession,
+  logoutOperator,
+  shieldFetch,
   restoreOperatorShieldSession,
   type ShieldAuthMode,
 } from './core/clientShieldSession';
 
-const AuthenticatedApp = lazy(() => import('./App'));
+const loadApp = () => import('./App');
+const AuthenticatedApp = lazy(loadApp);
 
 export default function App() {
   const [authorized, setAuthorized] = useState(false);
@@ -20,73 +22,76 @@ export default function App() {
   const [confirmPasscode, setConfirmPasscode] = useState('');
   const [loginError, setLoginError] = useState('');
 
+  const [setupRequired, setSetupRequired] = useState(false);
+  const signOut = async () => {
+    setAuthorized(false);
+    setChecking(true);
+    const confirmed = await logoutOperator();
+    setLoginError(confirmed ? '' : 'Brak potwierdzenia wylogowania na serwerze. Zaloguj się ponownie, aby unieważnić starszą sesję.');
+    setChecking(false);
+  };
+
   useEffect(() => {
     let active = true;
-    let recovering = false;
     const requireAuth = () => {
-      if (!active || recovering) return;
-      recovering = true;
-      void (async () => {
-        try {
-          const info = await fetchShieldAuthMode();
-          if (!active) return;
-          setAuthMode(info.mode);
-          setMinPasscodeLen(info.minLength);
-          if (info.mode === 'loopback') {
-            const recovered =
-              (await restoreOperatorShieldSession()) ?? (await ensureOperatorShieldSession('Mateusz Mitek'));
-            if (active && recovered) {
-              setAuthorized(true);
-              setChecking(false);
-              return;
-            }
-          }
-          if (active) {
-            setAuthorized(false);
-            setChecking(false);
-          }
-        } finally {
-          recovering = false;
-        }
-      })();
-    };
-    window.addEventListener('shadow:authentication-required', requireAuth);
-
-    void (async () => {
-      const existing = getOperatorShieldSession() ?? (await restoreOperatorShieldSession());
-      if (existing) {
-        if (active) {
-          setAuthorized(true);
-          setChecking(false);
-        }
-        return;
-      }
-      const info = await fetchShieldAuthMode();
       if (!active) return;
-      setAuthMode(info.mode);
-      setMinPasscodeLen(info.minLength);
-      if (info.mode === 'loopback') {
-        const session = await ensureOperatorShieldSession();
-        if (active) {
-          setAuthorized(Boolean(session));
-          setChecking(false);
-        }
-        return;
-      }
       setAuthorized(false);
       setChecking(false);
+      setAdminToken('');
+      setConfirmPasscode('');
+      setAuthMode('token_required');
+    };
+    window.addEventListener('shadow:authentication-required', requireAuth);
+    void (async () => {
+      const session = await restoreOperatorShieldSession();
+      if (!active) return;
+      if (session) {
+        setAuthorized(true);
+      } else {
+        const info = await fetchShieldAuthMode();
+        if (!active) return;
+        setSetupRequired(Boolean(info.setupRequired));
+        setAuthMode(info.mode);
+        setMinPasscodeLen(info.minLength);
+        if (!info.ok) setLoginError('Brak połączenia z serwerem. Sprawdź dostęp i odśwież stronę.');
+      }
+      setChecking(false);
     })();
-
     return () => {
       active = false;
       window.removeEventListener('shadow:authentication-required', requireAuth);
     };
   }, []);
 
+  useEffect(() => {
+    if (!authorized) return;
+    let last = Date.now();
+    let reported = last;
+    const activity = (event: Event) => {
+      if (!event.isTrusted || document.hidden) return;
+      last = Date.now();
+      if (last - reported < 60_000) return;
+      reported = last;
+      void shieldFetch('/api/security/shield/activity', { method: 'POST' }).catch(() => {});
+    };
+    const check = () => {
+      if (Date.now() - last >= 30 * 60_000) void signOut();
+    };
+    const timer = window.setInterval(check, 15_000);
+    const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'];
+    events.forEach(name => window.addEventListener(name, activity, { passive: true }));
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      events.forEach(name => window.removeEventListener(name, activity));
+    };
+  }, [authorized]);
+
   if (authorized) {
     return (
       <Suspense fallback={<p role="status" className="p-6 text-violet-200">Ładowanie systemu Anastazja_Os…</p>}>
-        <AuthenticatedApp />
+        <AuthenticatedApp onLogout={() => void signOut()} />
       </Suspense>
     );
   }
@@ -102,48 +107,13 @@ export default function App() {
   }
 
   const isClaimFlow = authMode === 'claim_required';
-  const isLoopbackFlow = authMode === 'loopback';
-
-  if (isLoopbackFlow) {
+  if (setupRequired) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-[#07050f] text-slate-100 p-6">
-        <div className="w-full max-w-md space-y-4 rounded-lg border border-violet-900/45 bg-[#100b1d] p-6">
-          <div className="flex items-center gap-2.5 border-b border-violet-900/40 pb-3">
-            <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-violet-400" aria-hidden="true">
-              <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="12" cy="12" r="2.2" fill="#f5d0fe" />
-            </svg>
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-wider text-violet-300">
-                Anastazja_Os · Zintegrowana SI (Binarna Hiperprzestrzeń)
-              </p>
-              <h1 className="font-display text-base font-semibold text-slate-100">
-                Sesja enklawy 1:1 została odświeżona
-              </h1>
-            </div>
-          </div>
-          <p className="text-sm text-slate-300">
-            Inna karta lub restart usługi przejęła aktywną sesję operatora. Kliknij poniżej, aby wznowić kanał Anastazja_Os.
-          </p>
-          {loginError && <p role="alert" className="text-sm text-red-300">{loginError}</p>}
-          <button
-            type="button"
-            disabled={checking}
-            onClick={async () => {
-              setChecking(true);
-              setLoginError('');
-              const session = await ensureOperatorShieldSession('Mateusz Mitek');
-              setChecking(false);
-              if (session) {
-                setAuthorized(true);
-              } else {
-                setLoginError('Nie udało się wznowić sesji enklawy Anastazja_Os.');
-              }
-            }}
-            className="w-full cursor-pointer rounded-md bg-violet-600 hover:bg-violet-500 p-3 text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {checking ? 'Łączenie…' : 'Wznów sesję Anastazja_Os'}
-          </button>
+        <div role="alert" className="w-full max-w-md space-y-3 rounded-lg border border-violet-900/45 bg-[#100b1d] p-6">
+          <h1 className="font-semibold text-violet-200">Podgląd wymaga tokenu operatora</h1>
+          <p>W sekretach serwera AI Studio ustaw SHADOW_ADMIN_TOKEN na losową wartość od 32 do 256 znaków ASCII bez spacji. Uruchom aplikację ponownie.</p>
+          <p className="text-sm text-slate-400">Nie wklejaj sekretu do kodu ani do rozmowy.</p>
         </div>
       </main>
     );
@@ -173,6 +143,7 @@ export default function App() {
             setConfirmPasscode('');
             setChecking(false);
             if (res.ok) {
+              setAuthMode('token_required');
               setAuthorized(true);
             } else {
               setLoginError(res.error);
@@ -223,6 +194,7 @@ export default function App() {
             minLength={isClaimFlow ? minPasscodeLen : 1}
             className="w-full rounded-md border border-violet-900/60 bg-[#07050f] p-3 text-sm text-slate-100"
             value={adminToken}
+            onFocus={() => { void loadApp().catch(() => {}); }}
             onChange={(event) => setAdminToken(event.target.value)}
           />
         </label>

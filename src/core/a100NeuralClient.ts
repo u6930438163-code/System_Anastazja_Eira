@@ -190,7 +190,8 @@ function buildChannelTranscript(
   anastazjaMode = false,
 ): string {
   const channelMsgs = messages
-    .filter((m) => (m.channel ?? 'mitek_1') === channel && m.id !== excludeMessageId)
+    .filter((m) => m.providerContext === true && !m.documentExcerpt && !m.attachments?.length &&
+      !m.actions?.length && !m.pinned && (m.channel ?? 'mitek_1') === channel && m.id !== excludeMessageId)
     .slice(-16);
   if (channelMsgs.length === 0) return '(brak wcześniejszych wiadomości na tym kanale)';
   return channelMsgs
@@ -221,7 +222,11 @@ function buildSystemInstruction(
   projectSnapshot?: AiStudioProjectSnapshot,
   chatMode?: ChatInteractionMode,
 ): string {
-  const liveContext = buildLiveA100ContextSummary(state, nowIso, projectSnapshot);
+  // Never export workspace names, command output, VFS data or local activity logs.
+  const liveContext = JSON.stringify({
+    time: nowIso, units: state.solarDefense.units.length, patrols: Number(state.solarDefense.totalPatrolSweeps),
+    defenseActive: state.solarDefense.active === true,
+  });
   if (isAnastazjaOsState(state.vmOs)) {
     const executionBlock = executedSummary
       ? [

@@ -9,7 +9,9 @@ import type {
   SolarUnitStatus,
 } from '../types/mitekBridge.ts';
 
-export const MAX_SOLAR_UNITS = 24;
+// Bound a single allocation, never the number of existing ships.
+const BATCH_SIZE = 1024;
+const batchError = 'Dodaj od 1 do 1024 jednostek w jednym kroku. Możesz powtórzyć operację.';
 
 interface SectorTemplate {
   sector: string;
@@ -30,7 +32,7 @@ const SECTOR_TEMPLATES: SectorTemplate[] = [
 ];
 
 export function formatSolarCallsign(index: number): string {
-  const num = Math.max(1, Math.min(999, Math.round(index)));
+  const num = Math.max(1, Math.round(index));
   return `Solar_${String(num).padStart(2, '0')}`;
 }
 
@@ -84,7 +86,7 @@ export function normalizeSolarDefensePlan(
   }
   const earthStealthMode = typeof raw.earthStealthMode === 'boolean' ? raw.earthStealthMode : true;
   const active = typeof raw.active === 'boolean' ? raw.active : true;
-  const units: SolarDefenseUnit[] = raw.units.slice(0, MAX_SOLAR_UNITS).map((u, idx) => ({
+  const units: SolarDefenseUnit[] = raw.units.map((u, idx) => ({
     id: typeof u.id === 'string' && u.id ? u.id : `solar-${String(idx + 1).padStart(2, '0')}`,
     callsign: typeof u.callsign === 'string' && u.callsign ? u.callsign : formatSolarCallsign(idx + 1),
     role: u.role ?? SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].role,
@@ -141,7 +143,7 @@ export function createInitialSolarDefensePlan(nowIso = new Date().toISOString())
     earthDetectabilityPct: 0.02,
     activatedAt: nowIso,
     lastPatrolAt: nowIso,
-    lastPatrolSummary: 'Aktywowano Tarcza Solar (Solar_01–Solar_08): kwarantanna przylotów spoza układu ON, maskowanie przed Ziemią 0.02%.',
+    lastPatrolSummary: 'Aktywowano Tarcza Solar (Solar_01–Solar_24): kwarantanna przylotów spoza układu ON, maskowanie przed Ziemią 0.02%.',
     units,
     recentIncidents: [],
   };
@@ -177,15 +179,8 @@ export function addSolarDefenseUnits(
 ): { ok: true; state: MitekBridgeState; added: SolarDefenseUnit[]; summary: string } | { ok: false; error: string } {
   const nowIso = options.nowIso ?? new Date().toISOString();
   const plan = normalizeSolarDefensePlan(state.solarDefense, nowIso);
-  const cleanCount = Math.max(1, Math.min(12, Math.round(count)));
-  const remainingSlots = MAX_SOLAR_UNITS - plan.units.length;
-  if (remainingSlots <= 0) {
-    return {
-      ok: false,
-      error: `Osiągnięto maksymalny limit floty (${MAX_SOLAR_UNITS} jednostek Solar).`,
-    };
-  }
-  const actualCount = Math.min(cleanCount, remainingSlots);
+  if (!Number.isSafeInteger(count) || count < 1 || count > BATCH_SIZE) return { ok: false, error: batchError };
+  const actualCount = count;
   const nextNum = findNextUnitNumber(plan.units);
   const added = Array.from({ length: actualCount }, (_, i) =>
     buildSolarUnit(nextNum + i, nowIso, plan.earthStealthMode, plan.active),
@@ -228,7 +223,7 @@ export function configureSolarDefensePlan(
     targetTotalUnits?: number;
   },
   options: { source?: 'chat' | 'ui' | 'subagent'; nowIso?: string } = {},
-): { state: MitekBridgeState; summary: string } {
+): { state: MitekBridgeState; summary: string; error?: string } {
   const nowIso = options.nowIso ?? new Date().toISOString();
   const currentPlan = normalizeSolarDefensePlan(state.solarDefense, nowIso);
   const nextActive = typeof patch.active === 'boolean' ? patch.active : currentPlan.active;
@@ -257,7 +252,10 @@ export function configureSolarDefensePlan(
   }));
 
   if (typeof patch.targetTotalUnits === 'number' && Number.isFinite(patch.targetTotalUnits)) {
-    const desired = Math.max(1, Math.min(MAX_SOLAR_UNITS, Math.round(patch.targetTotalUnits)));
+    const desired = patch.targetTotalUnits;
+    if (!Number.isSafeInteger(desired) || desired < 1 || desired - units.length > BATCH_SIZE) {
+      return { state, summary: batchError, error: batchError };
+    }
     if (desired > units.length) {
       const startNum = findNextUnitNumber(units);
       const extra = Array.from({ length: desired - units.length }, (_, i) =>
@@ -617,16 +615,16 @@ export function simulateOffWorldPerimeterIntercept(
 }
 
 const SOLAR_UNIT_TRANSFER_CMD_RE =
-  /(?:przeka[żz]|oddaj|przydziel|przenie[śs]\s+dow[oó]dztwo|transferuj|transfer|hand\s*over)(?:cie)?\s+(?:(?:statek|jednostk[ęe]|okr[ęe]t)\s+)?(solar[_\s]?\d{1,2})\s+(.+?)(?:$|[.!?])/i;
+  /(?:przeka[żz]|oddaj|przydziel|przenie[śs]\s+dow[oó]dztwo|transferuj|transfer|hand\s*over)(?:cie)?\s+(?:(?:statek|jednostk[ęe]|okr[ęe]t)\s+)?(solar[_\s]?\d+)\s+(.+?)(?:$|[.!?])/i;
 
 const SOLAR_UNIT_RECALL_CMD_RE =
-  /(?:odzyskaj|przywr[oó][ćc]|cofnij\s+przekazanie|odwo[łl]aj\s+przekazanie|wycofaj\s+przekazanie|recall)(?:cie)?\s+(?:(?:statek|jednostk[ęe]|okr[ęe]t)\s+)?(solar[_\s]?\d{1,2})/i;
+  /(?:odzyskaj|przywr[oó][ćc]|cofnij\s+przekazanie|odwo[łl]aj\s+przekazanie|wycofaj\s+przekazanie|recall)(?:cie)?\s+(?:(?:statek|jednostk[ęe]|okr[ęe]t)\s+)?(solar[_\s]?\d+)/i;
 
 const SOLAR_UNIT_INFO_RE =
-  /(?:status|stan|raport|gdzie\s+jest|kto\s+ma|komu\s+przekazano|do\s+kogo\s+nale[żz]y)(?:\s+(?:statku|jednostki|okr[ęe]tu))?\s+(solar[_\s]?\d{1,2})/i;
+  /(?:status|stan|raport|gdzie\s+jest|kto\s+ma|komu\s+przekazano|do\s+kogo\s+nale[żz]y)(?:\s+(?:statku|jednostki|okr[ęe]tu))?\s+(solar[_\s]?\d+)/i;
 
 const SOLAR_UNIT_STATUS_CMD_RE =
-  /(?:(?:ustaw|zmień|zmien|wyślij|wyslij|przełącz|przelacz|przenieś|przenies|set)(?:cie)?\s+(?:status\s+(?:jednostki\s+)?)?(solar[_\s]?\d{1,2})\s+(?:na|w\s+stan|w\s+tryb|do|jako)?\s*(patrol\w*|czuwani\w*|standby|ukryci\w*|cloaked[_\s]?standby|przechwytywani\w*|intercept\w*|serwis\w*|konserwacj\w*|maintenance)|(solar[_\s]?\d{1,2})\s+(?:na|w\s+stan|w\s+tryb|status)\s+(patrol\w*|czuwani\w*|standby|ukryci\w*|cloaked[_\s]?standby|przechwytywani\w*|intercept\w*|serwis\w*|konserwacj\w*|maintenance))/i;
+  /(?:(?:ustaw|zmień|zmien|wyślij|wyslij|przełącz|przelacz|przenieś|przenies|set)(?:cie)?\s+(?:status\s+(?:jednostki\s+)?)?(solar[_\s]?\d+)\s+(?:na|w\s+stan|w\s+tryb|do|jako)?\s*(patrol\w*|czuwani\w*|standby|ukryci\w*|cloaked[_\s]?standby|przechwytywani\w*|intercept\w*|serwis\w*|konserwacj\w*|maintenance)|(solar[_\s]?\d+)\s+(?:na|w\s+stan|w\s+tryb|status)\s+(patrol\w*|czuwani\w*|standby|ukryci\w*|cloaked[_\s]?standby|przechwytywani\w*|intercept\w*|serwis\w*|konserwacj\w*|maintenance))/i;
 
 const SOLAR_CADENCE_CMD_RE =
   /(?:ustaw|zmień|zmien)(?:cie)?\s+(?:interwał|interwal|okres|częstotliwoś[cć]|czestotliwosc|czas)\s+patrol\w*(?:\s+solar)?\s+(?:na\s+)?(\d{1,3})\s*(?:s|sek\w*)?/i;
@@ -635,7 +633,7 @@ const SOLAR_FLEET_LIST_RE =
   /(?:lista|pokaż|pokaz|wypisz|wyświetl|wyswietl|szczegóły|szczegoly)(?:cie)?\s+(?:jednostek|floty)\s+solar/i;
 
 const SOLAR_COMMAND_REGEX =
-  /(?:przygotuj|uruchom|wznów|wznow|włącz|wlacz|wyłącz|wylacz|wstrzymaj|dezaktywuj|dodaj|utwórz|utworz|wdróż|wdroz|zbuduj|powiększ|powieksz|symuluj|zablokuj|odblokuj|zezwól|zezwol|otwórz|otworz|przeprowadź|przeprowadz|wykonaj|wyślij|wyslij|przetestuj|sprawdź|sprawdz|status|stan|raport|test|ustaw|zmień|zmien|lista|pokaż|pokaz|wypisz|wyświetl|wyswietl|szczegóły|szczegoly|podaj|wygeneruj|zrób|zrob|przeka[żz]|oddaj|przydziel|odzyskaj|przywr[oó][ćc]|cofnij|odwo[łl]aj)(?:cie)?(?=\s|$|[.,!?]).*?(?:układ\w*\s+słonecz|uklad\w*\s+slonecz|plan\w*\s+obron|tarcza\s+solar|tarcz[ęey]\s+solar|solar_?\d*|patrol\w*|imigran\w*|z\s+innych\s+planet|spoza\s+układ|spoza\s+uklad|kwarantann\w*|przechwyc\w*)|(?:dodaj|utwórz|utworz|wdróż|wdroz|zbuduj|powiększ|powieksz)(?:cie)?(?=\s|$|[.,!?]).*?jednost\w*|musimy\s+mieć\s+więcej\s+jednost|nie\s+mogą\s+tu\s+być\s+sprowadzani|tak\s+żeby\s+ziemia\s+nic\s+nie\s+zauważ|solar[_\s]?\d{1,2}\s+(?:na|w\s+stan|w\s+tryb|status)\s+(?:patrol|czuwani|standby|ukryci|przechwytywani|intercept|serwis|konserwacj|maintenance)/i;
+  /(?:przygotuj|uruchom|wznów|wznow|włącz|wlacz|wyłącz|wylacz|wstrzymaj|dezaktywuj|dodaj|utwórz|utworz|wdróż|wdroz|zbuduj|powiększ|powieksz|symuluj|zablokuj|odblokuj|zezwól|zezwol|otwórz|otworz|przeprowadź|przeprowadz|wykonaj|wyślij|wyslij|przetestuj|sprawdź|sprawdz|status|stan|raport|test|ustaw|zmień|zmien|lista|pokaż|pokaz|wypisz|wyświetl|wyswietl|szczegóły|szczegoly|podaj|wygeneruj|zrób|zrob|przeka[żz]|oddaj|przydziel|odzyskaj|przywr[oó][ćc]|cofnij|odwo[łl]aj)(?:cie)?(?=\s|$|[.,!?]).*?(?:układ\w*\s+słonecz|uklad\w*\s+slonecz|plan\w*\s+obron|tarcza\s+solar|tarcz[ęey]\s+solar|solar_?\d*|patrol\w*|imigran\w*|z\s+innych\s+planet|spoza\s+układ|spoza\s+uklad|kwarantann\w*|przechwyc\w*)|(?:dodaj|utwórz|utworz|wdróż|wdroz|zbuduj|powiększ|powieksz)(?:cie)?(?=\s|$|[.,!?]).*?jednost\w*|musimy\s+mieć\s+więcej\s+jednost|nie\s+mogą\s+tu\s+być\s+sprowadzani|tak\s+żeby\s+ziemia\s+nic\s+nie\s+zauważ|solar[_\s]?\d+\s+(?:na|w\s+stan|w\s+tryb|status)\s+(?:patrol|czuwani|standby|ukryci|przechwytywani|intercept|serwis|konserwacj|maintenance)/i;
 
 function mapPolishSolarUnitStatus(rawStatus: string): SolarUnitStatus {
   const s = rawStatus.toLowerCase();
@@ -876,8 +874,8 @@ export function executeDeterministicSolarDefenseCommand(
   }
 
   const explicitlyDeactivate = /wstrzymaj(?:cie)?\s+(?:plan|tarcz)|wyłącz(?:cie)?\s+(?:plan\s+obron|tarcz[ęey]\s+solar)|wylacz(?:cie)?\s+(?:plan\s+obron|tarcz[ey]\s+solar)|dezaktywuj(?:cie)?\s+(?:plan|tarcz)/i.test(lower);
-  const wantsAddMatch = lower.match(/(?:dodaj|utwórz|utworz|wdróż|wdroz|zbuduj)(?:cie)?\s+(\d{1,2})\s+(?:nowych?\s+)?jednost/i);
-  const wantsTargetMatch = lower.match(/(?:do|łącznie|lacznie|powiększ(?:cie)?\s+do|powieksz(?:cie)?\s+do)\s+(\d{1,2})\s+jednost/i);
+  const wantsAddMatch = lower.match(/(?:dodaj|utwórz|utworz|wdróż|wdroz|zbuduj)(?:cie)?\s+(\d+)\s+(?:nowych?\s+)?jednost/i);
+  const wantsTargetMatch = lower.match(/(?:do|łącznie|lacznie|powiększ(?:cie)?\s+do|powieksz(?:cie)?\s+do)\s+(\d+)\s+jednost/i);
   const wantsMoreGeneric = /więcej\s+jednost|wiecej\s+jednost|solar_0?1\s+i\s+tak\s+dalej|i\s+tak\s+dalej/i.test(lower);
   const wantsInterceptTest = /(?:test|przetestuj(?:cie)?|symuluj(?:cie)?)\s+(?:blokady|kwarantann\w*|przechwyc\w*|przylot\w*|obc\w*)/i.test(lower);
   const wantsStatusOnly =
@@ -914,8 +912,7 @@ export function executeDeterministicSolarDefenseCommand(
   if (wantsTargetMatch) {
     targetTotalUnits = Number(wantsTargetMatch[1]);
   } else if (wantsMoreGeneric && !wantsAddMatch) {
-    // Expand fleet beyond baseline so "Solar_01 i tak dalej" deploys more units cleanly (up to 10–12)
-    targetTotalUnits = Math.min(MAX_SOLAR_UNITS, Math.max(10, plan.units.length + 2));
+    targetTotalUnits = plan.units.length + 2;
   }
 
   const explicitResume = /wznów|wznow|uruchom|przygotuj|włącz\s+tarcz|wlacz\s+tarcz/i.test(lower);
@@ -933,6 +930,7 @@ export function executeDeterministicSolarDefenseCommand(
     },
     { source: 'chat', nowIso },
   );
+  if (cfgRes.error) return { matched: true, state: working, actions, replyText: cfgRes.error };
   working = cfgRes.state;
   actions.push({
     id: `act-sol-cfg-${Date.now().toString(36)}`,

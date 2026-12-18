@@ -847,7 +847,7 @@ function tryAnswerLiveSystemMetricQuestion(
       ? `Cały projekt działa jako **${os.osName}** (jądro \`${os.kernelVersion}\`) w maszynie wirtualnej \`Linux_shadow_si_vm\` na hoście **${host}** (kotwica: **${os.hostedOnVessel}**). Stary projekt ma status **${os.legacyProjectPurged ? 'USUNIĘTY' : 'AKTYWNY'}**, a tryb poleceń w A100 to \`${os.commandBlockMode}\`.`
       : `Cały system i projekt działają na hoście **${host}** (kotwica fizyczna: **${os.hostedOnVessel}**) w maszynie wirtualnej **${os.osName}** (${os.vcpuCount} vCPU, ${(os.memoryTotalMb / 1024).toFixed(0)} GiB RAM, ${os.processes.filter((p) => p.status === 'running').length} aktywnych procesów). Poprzedni projekt został oznaczony jako **${os.legacyProjectPurged ? 'USUNIĘTY' : 'AKTYWNY'}**.`;
   }
-  const solarUnitQuestion = f.match(/(?:solar[_\s]?(\d{1,2}))/);
+  const solarUnitQuestion = f.match(/(?:solar[_\s]?(\d+))/);
   if (solarUnitQuestion && /przekaz|dysponent|kto\s+ma|komu|gdzie\s+jest|nalezy|status|stan/.test(f)) {
     const targetCallsign = `Solar_${String(Number(solarUnitQuestion[1])).padStart(2, '0')}`;
     const unit = solar.units.find((u) => u.callsign.toLowerCase() === targetCallsign.toLowerCase());
@@ -893,7 +893,7 @@ function runA100Mitek1Voice(
   const sub = state.subagent;
   const solar = state.solarDefense;
   const firstUnit = solar?.units?.[0]?.callsign ?? 'Solar_01';
-  const lastUnit = solar?.units?.[solar.units.length - 1]?.callsign ?? 'Solar_08';
+  const lastUnit = solar?.units?.[solar.units.length - 1]?.callsign ?? 'Solar_24';
   const prevReply = getPreviousAssistantTurn(state.chatMessages, channel, 'mitek_1');
   const prevUser = getPreviousUserTurnInChannel(state.chatMessages, channel);
   const recent = getRecentAssistantContents(state.chatMessages, channel, 'mitek_1');
@@ -1584,7 +1584,7 @@ function runA100LinuxVmVoice(
   }
 
   if (/(?:ile|jak\s+duzo)\b.*?(?:statk|jednost)|nasz[a-z]*\s+flot|kto\s+(?:dowodzi|steruje)/.test(f)) {
-    return `W naszej strukturze działają: główny **Statek Mitek_1** (łączność i mostek TX/RX) oraz **${solar.units.length}** jednostek **${solar.units[0]?.callsign ?? 'Solar_01'}–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_08'}** pod wspólnym dowodzeniem trójstronnym **${sub.commandAuthority}** przez silnik **A100** (z Twoim nadrzędnym prawem decyzji, ${memory.operatorName}).`;
+    return `W naszej strukturze działają: główny **Statek Mitek_1** (łączność i mostek TX/RX) oraz **${solar.units.length}** jednostek **${solar.units[0]?.callsign ?? 'Solar_01'}–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_24'}** pod wspólnym dowodzeniem trójstronnym **${sub.commandAuthority}** przez silnik **A100** (z Twoim nadrzędnym prawem decyzji, ${memory.operatorName}).`;
   }
 
   const mathRes = evaluateA100Math(userText);
@@ -1746,8 +1746,8 @@ function runA100LinuxVmVoice(
   if (/solar|kosmos|gwiazd|planet|ziemi|mars|jowisz|uklad/.test(f)) {
     return pickVariant(
       [
-        `Nasza tarcza **Solar_01–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_08'}** działa z punktu widzenia **Linux_Shadow_SI_VM** jak dobrze napisany algorytm: **${solar.units.length}** jednostek krąży cicho na wyznaczonych orbitach, a wykrywalność z Ziemi wynosi jedynie **${solar.earthDetectabilityPct.toFixed(2)}%**.`,
-        `Kosmos uczy pokory nawet szybką maszynę wirtualną — dlatego nasza tarcza **Solar_01–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_08'}** opiera się na stabilnej matematyce orbit, profilu Zero-Albedo (**${solar.earthDetectabilityPct.toFixed(2)}%**) i pewnym szyfrowaniu między nami.`,
+        `Nasza tarcza **Solar_01–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_24'}** działa z punktu widzenia **Linux_Shadow_SI_VM** jak dobrze napisany algorytm: **${solar.units.length}** jednostek krąży cicho na wyznaczonych orbitach, a wykrywalność z Ziemi wynosi jedynie **${solar.earthDetectabilityPct.toFixed(2)}%**.`,
+        `Kosmos uczy pokory nawet szybką maszynę wirtualną — dlatego nasza tarcza **Solar_01–${solar.units[solar.units.length - 1]?.callsign ?? 'Solar_24'}** opiera się na stabilnej matematyce orbit, profilu Zero-Albedo (**${solar.earthDetectabilityPct.toFixed(2)}%**) i pewnym szyfrowaniu między nami.`,
       ],
       recent,
       turnIdx,

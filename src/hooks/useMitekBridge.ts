@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildAuthenticatedWsProtocols,
   buildAuthenticatedWsUrl,
-  ensureOperatorShieldSession,
+  restoreOperatorShieldSession,
   getOperatorShieldSession,
   rotateOperatorShieldKeys,
   setOperatorShieldSession,
@@ -65,8 +65,7 @@ export function useMitekBridge() {
     setState((prev) => {
       if (
         !prev ||
-        reconciledNext.syncRevision >= prev.syncRevision ||
-        reconciledNext.chatMessages.length > prev.chatMessages.length
+        reconciledNext.syncRevision >= prev.syncRevision
       ) {
         return reconciledNext;
       }
@@ -123,7 +122,7 @@ export function useMitekBridge() {
 
   const connectWebSocket = useCallback(async () => {
     if (!mountedRef.current) return;
-    const session = getOperatorShieldSession() ?? (await ensureOperatorShieldSession('Mateusz Mitek'));
+    const session = getOperatorShieldSession() ?? (await restoreOperatorShieldSession());
     if (!session || !mountedRef.current) return;
 
     const existing = wsRef.current;

@@ -182,7 +182,7 @@ export const DisplayCompositorCard: React.FC<DisplayCompositorCardProps> = ({
       ctx.fillRect(barX, h - 4, barW, 3);
 
       // Labels directly on canvas (zero React re-renders)
-      ctx.font = '10px JetBrains Mono, ui-monospace, monospace';
+      ctx.font = '10px JetBrains Mono Variable, ui-monospace, monospace';
       ctx.fillStyle = 'rgba(216, 180, 254, 0.85)';
       ctx.fillText(`Cel: ${targetFps} FPS (${targetBudgetMs.toFixed(2)} ms)`, 8, 13);
       if (w >= 220) {
@@ -214,9 +214,14 @@ export const DisplayCompositorCard: React.FC<DisplayCompositorCardProps> = ({
       }
     };
 
+    let resizeFrame = 0;
     const handleViewportChange = () => {
-      syncCanvasMetrics();
-      drawFrame(performance.now());
+      if (resizeFrame) return;
+      resizeFrame = window.requestAnimationFrame(now => {
+        resizeFrame = 0;
+        syncCanvasMetrics();
+        drawFrame(now);
+      });
     };
 
     const resizeObserver =
@@ -224,8 +229,7 @@ export const DisplayCompositorCard: React.FC<DisplayCompositorCardProps> = ({
         ? new ResizeObserver((entries) => {
             const entry = entries[0];
             if (entry && entry.contentRect.width > 2 && entry.contentRect.height > 2) {
-              applyCanvasSize(entry.contentRect.width, entry.contentRect.height);
-              drawFrame(performance.now());
+              handleViewportChange();
             }
           })
         : null;
@@ -245,6 +249,7 @@ export const DisplayCompositorCard: React.FC<DisplayCompositorCardProps> = ({
     drawFrame(performance.now());
     if (prefersReducedMotion) {
       return () => {
+        if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
         window.removeEventListener('resize', handleViewportChange);
         window.visualViewport?.removeEventListener('resize', handleViewportChange);
         resizeObserver?.disconnect();
@@ -267,6 +272,7 @@ export const DisplayCompositorCard: React.FC<DisplayCompositorCardProps> = ({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
       window.removeEventListener('resize', handleViewportChange);
       window.visualViewport?.removeEventListener('resize', handleViewportChange);
       resizeObserver?.disconnect();

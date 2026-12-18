@@ -1,3 +1,4 @@
+import { runtimeVault } from './runtimeVault.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -54,7 +55,10 @@ test('MCP command preserves local operation without trusting a previously active
   assert.equal(current.ok, true);
   assert.match(current.reply, /100/);
   assert.equal(current.doubleVpn.tunnelActive, false);
-  assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).doubleVpn.killSwitchEngaged, true);
+  assert.throws(() => JSON.parse(fs.readFileSync(target, 'utf8')));
+  const vault = runtimeVault(root, { readOnly: true, keyDirectory: path.join(root, '.local/state/anastazja-keys') });
+  assert.equal(vault.load().doubleVpn.killSwitchEngaged, true);
+  assert.equal(JSON.parse(invoke(root, 'project_status').result.content[0].text).available, true);
 });
 
 test('MCP blocks legacy Linux_shadow_si_vm and Mitek_1 tools after Anastazja_Os dematerialization and purges disk artifacts', t => {

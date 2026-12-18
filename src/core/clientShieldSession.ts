@@ -12,6 +12,26 @@ let activeSession: ShieldSessionState | null = null;
 let inflightSessionPromise: Promise<ShieldSessionState | null> | null = null;
 let inflightRestorePromise: Promise<ShieldSessionState | null> | null = null;
 let lastAuthEventAtMs = 0;
+let epoch = 0;
+let signedOut = false;
+
+export async function logoutOperator(): Promise<boolean> {
+  const prior = activeSession;
+  epoch++;
+  signedOut = true;
+  activeSession = null;
+  inflightRestorePromise = null;
+  inflightSessionPromise = null;
+  if (!prior) return false;
+  try {
+    const response = await fetch('/api/security/shield/logout', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'X-Shadow-Session': prior.token },
+      signal: AbortSignal.timeout(6000),
+    });
+    return response.status === 204;
+  } catch { return false; }
+}
 
 export function notifyAuthenticationRequired(): void {
   if (typeof window === 'undefined') return;
@@ -29,10 +49,10 @@ export function getOperatorShieldSession(): ShieldSessionState | null {
 }
 
 export function setOperatorShieldSession(next: ShieldSessionState | null): void {
-  activeSession = next;
+  if (!signedOut || next === null) activeSession = next;
 }
 
-export type ShieldAuthMode = 'loopback' | 'claim_required' | 'token_required';
+export type ShieldAuthMode = 'claim_required' | 'token_required';
 export type ShieldIngressMode = 'loopback' | 'aistudio_preview' | 'custom_preview' | 'double_vpn';
 
 export interface ShieldAuthModeInfo {
@@ -41,6 +61,7 @@ export interface ShieldAuthModeInfo {
   minLength: number;
   ingressMode?: ShieldIngressMode;
   remoteAuthRequired?: boolean;
+  setupRequired?: boolean;
   vpnReady?: boolean;
   adminTokenConfigured?: boolean;
   persistedPasscodeInvalid?: boolean;
@@ -68,7 +89,7 @@ export async function fetchShieldAuthMode(signal?: AbortSignal): Promise<ShieldA
     }
     const data = await res.json();
     const mode: ShieldAuthMode =
-      data?.mode === 'loopback' || data?.mode === 'claim_required'
+      data?.mode === 'claim_required'
         ? data.mode
         : 'token_required';
     const ingressMode: ShieldIngressMode | undefined =
@@ -84,6 +105,7 @@ export async function fetchShieldAuthMode(signal?: AbortSignal): Promise<ShieldA
       minLength: Number(data?.minLength) || 12,
       ingressMode,
       remoteAuthRequired: Boolean(data?.remoteAuthRequired),
+      setupRequired: Boolean(data?.setupRequired),
       vpnReady: data?.vpnReady !== false,
       adminTokenConfigured: Boolean(data?.adminTokenConfigured),
       persistedPasscodeInvalid: Boolean(data?.persistedPasscodeInvalid),
@@ -102,6 +124,8 @@ export async function fetchShieldAuthMode(signal?: AbortSignal): Promise<ShieldA
 export async function restoreOperatorShieldSession(): Promise<ShieldSessionState | null> {
   const existing = getOperatorShieldSession();
   if (existing) return existing;
+  if (signedOut) return null;
+  const started = epoch;
   if (inflightRestorePromise) return inflightRestorePromise;
 
   inflightRestorePromise = (async (): Promise<ShieldSessionState | null> => {
@@ -122,6 +146,7 @@ export async function restoreOperatorShieldSession(): Promise<ShieldSessionState
           keyEpoch: Number(data.keyEpoch) || 1,
           expiresAtMs: Number(data.expiresAtMs) || Date.now() + 3_600_000,
         };
+        if (epoch !== started || signedOut) return null;
         activeSession = next;
         return next;
       }
@@ -161,6 +186,7 @@ export async function claimOperatorAdminPasscode(
       keyEpoch: Number(data.keyEpoch) || 1,
       expiresAtMs: Number(data.expiresAtMs) || Date.now() + 3_600_000,
     };
+    signedOut = false;
     activeSession = next;
     return { ok: true, session: next };
   } catch {
@@ -174,6 +200,8 @@ export async function ensureOperatorShieldSession(
 ): Promise<ShieldSessionState | null> {
   const current = getOperatorShieldSession();
   if (current) return current;
+  if (!adminToken) return null;
+  const started = epoch;
   if (inflightSessionPromise) return inflightSessionPromise;
 
   inflightSessionPromise = (async (): Promise<ShieldSessionState | null> => {
@@ -214,6 +242,8 @@ export async function ensureOperatorShieldSession(
             keyEpoch: Number(data.keyEpoch) || 1,
             expiresAtMs: Number(data.expiresAtMs) || Date.now() + 3_600_000,
           };
+          if (started !== epoch) return null;
+          signedOut = false;
           activeSession = next;
           return next;
         }
@@ -258,8 +288,10 @@ export async function shieldFetch(input: RequestInfo | URL, init?: RequestInit):
   const target = new URL(input instanceof Request ? input.url : String(input), window.location.href);
   if (target.origin !== window.location.origin) throw new Error('Token operatora nie może być wysyłany poza bieżący origin.');
   if (!getOperatorShieldSession()) {
-    await (restoreOperatorShieldSession().then((s) => s ?? ensureOperatorShieldSession('Mateusz Mitek')));
+    await restoreOperatorShieldSession();
   }
+  if (signedOut) throw new Error('Zakończono sesję.');
+  const started = epoch;
   const headers = buildShieldHeaders(init?.headers);
   const res = await fetch(input, {
     ...init,
@@ -267,6 +299,7 @@ export async function shieldFetch(input: RequestInfo | URL, init?: RequestInit):
     redirect: 'error',
     mode: 'same-origin',
   });
+  if (started !== epoch) throw new Error("Zakończono sesję.");
   if (res.status === 403) {
     try {
       const cloned = res.clone();
@@ -275,16 +308,10 @@ export async function shieldFetch(input: RequestInfo | URL, init?: RequestInit):
         if (headers.get('X-Shadow-Session') === (activeSession?.token ?? null)) {
           activeSession = null;
         }
-        const restored = await restoreOperatorShieldSession();
-        let recovered = restored;
-        let authInfo: ShieldAuthModeInfo | null = null;
-        if (!recovered) {
-          authInfo = await fetchShieldAuthMode(init?.signal ?? undefined);
-          if (authInfo.ok && authInfo.mode === 'loopback') {
-            recovered = await ensureOperatorShieldSession('Mateusz Mitek');
-          }
-        }
-        if (recovered) {
+        const recovered = await restoreOperatorShieldSession();
+        if (started !== epoch) return res;
+        // Never replay mutations under a new operator session.
+        if (recovered && (init?.method ?? (input instanceof Request ? input.method : 'GET')) === 'GET') {
           const retryHeaders = buildShieldHeaders(init?.headers);
           return fetch(input, {
             ...init,
@@ -293,7 +320,7 @@ export async function shieldFetch(input: RequestInfo | URL, init?: RequestInit):
             mode: 'same-origin',
           });
         }
-        if (!authInfo || (authInfo.ok && !authInfo.networkError)) {
+        if (!recovered) {
           notifyAuthenticationRequired();
         }
       }
@@ -332,7 +359,7 @@ export async function rotateOperatorShieldKeys(): Promise<{
         keyEpoch: Number(data.session.keyEpoch) || Number(data.keyEpoch) || 1,
         expiresAtMs: Number(data.session.expiresAtMs) || Date.now() + 3_600_000,
       };
-      activeSession = next;
+      setOperatorShieldSession(next);
       return { ok: true, keyEpoch: next.keyEpoch, session: next, audit: data.audit };
     }
     return { ok: true, keyEpoch: Number(data.keyEpoch) || undefined, session: null, audit: data.audit };

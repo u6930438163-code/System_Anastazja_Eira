@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local MCP server for AI Studio / Codex CLI. No network listener, token export, or cloud relay.
 import { once } from 'node:events';
-import { readPrivateFile } from '../src/core/privateRuntimeStore.ts';
+import { runtimeVault } from '../src/core/runtimeVault.ts';
 import { readVerifiedVpnProof } from './network-runtime.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -92,7 +92,7 @@ const safeString = value => typeof value === 'string' ? value.slice(0, 160) : nu
 const safeNumber = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const safeBoolean = value => typeof value === 'boolean' ? value : null;
 
-const SAFE_CHILD_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TMP', 'TEMP', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'SHADOW_RUNTIME_STATE_DIR'];
+const SAFE_CHILD_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TMP', 'TEMP', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'SHADOW_RUNTIME_STATE_DIR', 'SHADOW_KEY_DIRECTORY'];
 const buildSafeChildEnv = (extra = {}) => {
   const safe = { ...extra };
   for (const key of SAFE_CHILD_ENV_KEYS) {
@@ -106,8 +106,8 @@ async function readSafeJsonCandidate(relativePaths, maxBytes = 8 * 1024 * 1024) 
     const candidate = path.join(runtimeMirrorRoot, relPath);
     try {
       const metadata = await lstat(candidate);
-      if (!metadata.isFile() || metadata.size <= 0 || metadata.size > maxBytes || (metadata.mode & 0o077)) continue;
-      const parsed = JSON.parse(readPrivateFile(candidate, maxBytes));
+      if (!metadata.isFile() || metadata.size <= 0 || metadata.size > maxBytes + 36 || (metadata.mode & 0o077)) continue;
+      const parsed = JSON.parse(runtimeVault(runtimeMirrorRoot, { readOnly: true }).read(candidate, maxBytes).toString());
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return { parsed, mtimeIso: metadata.mtime.toISOString() };
       }
@@ -186,7 +186,7 @@ async function runSubagentCli(command) {
 
 function verifiedSnapshot(state) {
   if (state?.localLockdown?.active === true) return false;
-  if (state?.doubleVpn?.vpnDisabled === true) return true;
+  if (state?.doubleVpn?.vpnDisabled === true) return false;
   return state?.doubleVpn?.tunnelActive === true && state.doubleVpn.killSwitchEngaged === false &&
     state.doubleVpn.requestedMode === 'double-vpn' && Boolean(readVerifiedVpnProof());
 }

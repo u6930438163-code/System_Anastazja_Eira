@@ -6,10 +6,10 @@ After=network.target
 Type=simple
 User=anastazja
 Group=anastazja
-StateDirectory=anastazja
+StateDirectory=anastazja anastazja-keys
 StateDirectoryMode=0700
 WorkingDirectory=/opt/anastazja
-Environment=NODE_ENV=production SHADOW_RUNTIME_STATE_DIR=/var/lib/anastazja
+Environment=NODE_ENV=production SHADOW_RUNTIME_STATE_DIR=/var/lib/anastazja SHADOW_KEY_DIRECTORY=/var/lib/anastazja-keys
 EnvironmentFile=/etc/anastazja/operator.env
 ExecStartPre=/usr/bin/env node -e "if (!/^[a-f0-9]{64}$/i.test(process.env.SHADOW_ADMIN_TOKEN)) process.exit(1)"
 ExecStart=/usr/bin/env node --import tsx server.ts

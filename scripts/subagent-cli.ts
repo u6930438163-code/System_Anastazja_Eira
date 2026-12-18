@@ -1,3 +1,4 @@
+import { runtimeVault } from '../src/core/runtimeVault.ts';
 import { enforceRuntimeVpn } from '../src/core/runtimeVpn.ts';
 import { installNetworkGuard } from './network-runtime.mjs';
 installNetworkGuard();
@@ -7,7 +8,7 @@ import path from 'node:path';
 import { createInitialMitekBridgeState } from '../src/core/mitekBridgeEngine.ts';
 import { executeMitek1SubagentCommand, syncSubagentState } from '../src/core/mitekSubagent.ts';
 import { collectAiStudioProjectSnapshot } from '../src/core/projectWorkspaceInspector.ts';
-import { atomicPrivateWriteFile, ensurePrivateDirectory, loadSnapshot, saveSnapshot } from '../src/core/privateRuntimeStore.ts';
+import { atomicPrivateWriteFile, ensurePrivateDirectory } from '../src/core/privateRuntimeStore.ts';
 import { isAnastazjaOsState } from '../src/core/mitekShadowOsEngine.ts';
 import type { AiStudioProjectSnapshot, MitekBridgeState } from '../src/types/mitekBridge.ts';
 
@@ -20,7 +21,7 @@ const RUNTIME_MIRROR_ROOT = path.resolve(
 const DATA_DIR = path.join(RUNTIME_MIRROR_ROOT, 'data');
 const SUBAGENT_DIR = path.join(RUNTIME_MIRROR_ROOT, 'mitek_1');
 const ANASTAZJA_SUBAGENT_DIR = path.join(RUNTIME_MIRROR_ROOT, 'anastazja_os');
-const STATE_FILE = path.join(DATA_DIR, 'mitek-bridge-state.json');
+const vault = runtimeVault(RUNTIME_MIRROR_ROOT);
 const SUBAGENT_MANIFEST_FILE = path.join(SUBAGENT_DIR, 'subagent-aistudio-connection.json');
 const VM_SUBAGENT_MANIFEST_FILE = path.join(SUBAGENT_DIR, 'linux_shadow_si_vm-connection.json');
 const ANASTAZJA_MANIFEST_FILE = path.join(ANASTAZJA_SUBAGENT_DIR, 'anastazja_os-connection.json');
@@ -28,7 +29,7 @@ const ANASTAZJA_AISTUDIO_MANIFEST_FILE = path.join(ANASTAZJA_SUBAGENT_DIR, 'suba
 
 function loadBridgeState(): MitekBridgeState {
   const fallback = createInitialMitekBridgeState();
-  const parsed = loadSnapshot(STATE_FILE) as Partial<MitekBridgeState> | null;
+  const parsed = vault.load() as Partial<MitekBridgeState> | null;
   if (!parsed) return fallback;
   return syncSubagentState({
     ...fallback,
@@ -45,7 +46,7 @@ function loadBridgeState(): MitekBridgeState {
 
 function persistBridgeState(state: MitekBridgeState, projectSnapshot: AiStudioProjectSnapshot): void {
   ensurePrivateDirectory(DATA_DIR);
-  saveSnapshot(STATE_FILE, state);
+  vault.save(state);
   try {
     const anastazjaMode = isAnastazjaOsState(state.vmOs);
     const activeAgent = anastazjaMode ? 'Anastazja_Os' : 'Linux_shadow_si_vm';
@@ -56,6 +57,7 @@ function persistBridgeState(state: MitekBridgeState, projectSnapshot: AiStudioPr
     const manifestPayload = JSON.stringify(
       {
         ...state.subagent,
+        recentCommands: undefined, lastCommandReply: undefined, lastCommandSummary: undefined,
         vmSubagentName: activeAgent,
         sourceVessel: state.subagent.vesselName,
         projectName: projectSnapshot.projectName,
@@ -74,8 +76,8 @@ function persistBridgeState(state: MitekBridgeState, projectSnapshot: AiStudioPr
     );
     if (anastazjaMode) {
       ensurePrivateDirectory(ANASTAZJA_SUBAGENT_DIR);
-      atomicPrivateWriteFile(ANASTAZJA_MANIFEST_FILE, manifestPayload);
-      atomicPrivateWriteFile(ANASTAZJA_AISTUDIO_MANIFEST_FILE, manifestPayload);
+      vault.write(ANASTAZJA_MANIFEST_FILE, manifestPayload);
+      vault.write(ANASTAZJA_AISTUDIO_MANIFEST_FILE, manifestPayload);
       const etcAnastazjaDir = path.join(RUNTIME_MIRROR_ROOT, 'etc', 'anastazja');
       ensurePrivateDirectory(etcAnastazjaDir);
       for (const entry of state.vmOs?.filesystem ?? []) {
@@ -90,8 +92,8 @@ function persistBridgeState(state: MitekBridgeState, projectSnapshot: AiStudioPr
       }
     } else {
       ensurePrivateDirectory(SUBAGENT_DIR);
-      atomicPrivateWriteFile(SUBAGENT_MANIFEST_FILE, manifestPayload);
-      atomicPrivateWriteFile(VM_SUBAGENT_MANIFEST_FILE, manifestPayload);
+      vault.write(SUBAGENT_MANIFEST_FILE, manifestPayload);
+      vault.write(VM_SUBAGENT_MANIFEST_FILE, manifestPayload);
     }
   } catch {
     // keep CLI resilient if runtime dir is read-only

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildAuthenticatedWsProtocols,
   buildAuthenticatedWsUrl,
-  ensureOperatorShieldSession,
   fetchShieldAuthMode,
   getOperatorShieldSession,
   notifyAuthenticationRequired,
@@ -60,7 +59,11 @@ export function useAnastazjaBridge() {
   const pendingOptimisticRef = useRef<BridgeChatMessage[]>([]);
   const activeChannelRef = useRef<ChatChannelId>('all');
 
+  const latestRevision = useRef(-1);
   const applyServerState = useCallback((next: MitekBridgeState) => {
+    // A delayed HTTP result must not bring back messages cleared by a newer WS frame.
+    if (next.syncRevision < latestRevision.current) return;
+    latestRevision.current = next.syncRevision;
     if (next.activeChatChannel) {
       activeChannelRef.current = next.activeChatChannel;
     }
@@ -75,8 +78,7 @@ export function useAnastazjaBridge() {
     setState((prev) => {
       if (
         !prev ||
-        reconciledNext.syncRevision >= prev.syncRevision ||
-        reconciledNext.chatMessages.length > prev.chatMessages.length
+        reconciledNext.syncRevision >= prev.syncRevision
       ) {
         return reconciledNext;
       }
@@ -228,8 +230,7 @@ export function useAnastazjaBridge() {
     try {
       const session =
         getOperatorShieldSession() ??
-        (await restoreOperatorShieldSession()) ??
-        (await ensureOperatorShieldSession('Mateusz Mitek'));
+        (await restoreOperatorShieldSession());
       if (!session || !mountedRef.current || isCancelled?.()) return;
 
       const latest = wsRef.current;
@@ -256,12 +257,19 @@ export function useAnastazjaBridge() {
       };
 
       ws.onmessage = (event) => {
-        if (!mountedRef.current || isCancelled?.()) return;
+        if (wsRef.current !== ws || !mountedRef.current || isCancelled?.()) return;
         try {
           const msg = JSON.parse(String(event.data)) as WsServerMessage;
           if (msg.type === 'sync:init' || msg.type === 'bridge:state' || msg.type === 'chat:append' || msg.type === 'chat:sync') {
             if (msg.state) {
-              applyServerState(msg.state);
+              startTransition(() => {
+                applyServerState(msg.state);
+                setLoading(false);
+              });
+              if (msg.type === 'sync:init') {
+                void refreshSecurityAudit();
+                void refreshSubagentStatus();
+              }
             }
           } else if (msg.type === 'error' && msg.message) {
             setErrorMessage(msg.message);
@@ -314,13 +322,6 @@ export function useAnastazjaBridge() {
                 }, nextDelay);
                 return;
               }
-              if (authInfo.ok && authInfo.mode === 'loopback' && authInfo.vpnReady !== false) {
-                const renewed = await ensureOperatorShieldSession('Mateusz Mitek');
-                if (renewed) {
-                  void connectWebSocket(isCancelled);
-                  return;
-                }
-              }
               notifyAuthenticationRequired();
             })();
           }, Math.min(nextDelay, 3000));
@@ -336,18 +337,18 @@ export function useAnastazjaBridge() {
     } finally {
       wsConnectingRef.current = false;
     }
-  }, [applyServerState, clearFallbackPoll, scheduleFallbackPoll]);
+  }, [applyServerState, clearFallbackPoll, scheduleFallbackPoll, refreshSecurityAudit, refreshSubagentStatus]);
 
   useEffect(() => {
     let cancelled = false;
     mountedRef.current = true;
     const isCancelled = () => cancelled;
 
-    void fetchState().then(() => {
-      if (!cancelled) {
-        void connectWebSocket(isCancelled);
-      }
-    });
+    // sync:init contains the complete snapshot. Fall back to HTTP on slow or blocked upgrades.
+    void connectWebSocket(isCancelled);
+    const bootstrapTimer = window.setTimeout(() => {
+      if (!cancelled && latestRevision.current < 0) void fetchState();
+    }, 650);
 
     const handleOffline = () => {
       if (cancelled) return;
@@ -387,6 +388,7 @@ export function useAnastazjaBridge() {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       window.clearInterval(pingTimer);
+      window.clearTimeout(bootstrapTimer);
       clearFallbackPoll();
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);

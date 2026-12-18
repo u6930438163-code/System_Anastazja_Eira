@@ -5,30 +5,31 @@ import { createInitialMitekBridgeState } from './mitekBridgeEngine.ts';
 import { executeMitek1SubagentCommand, runSubagentAutonomyCycle } from './mitekSubagent.ts';
 import {
   addSolarDefenseUnits,
+  normalizeSolarDefensePlan,
   configureSolarDefensePlan,
   runSolarDefensePatrolCycle,
   simulateOffWorldPerimeterIntercept,
 } from './solarDefenseEngine.ts';
 
-test('Solar System defense plan initializes Solar_01..Solar_08 with Earth stealth and off-world quarantine', () => {
+test('Solar System defense plan initializes Solar_01..Solar_24 with Earth stealth and off-world quarantine', () => {
   const init = createInitialMitekBridgeState();
   assert.equal(init.solarDefense.active, true);
   assert.equal(init.solarDefense.earthStealthMode, true);
   assert.equal(init.solarDefense.offWorldArrivalLockdown, true);
   assert.equal(init.solarDefense.units[0]?.callsign, 'Solar_01');
   assert.equal(init.solarDefense.units[1]?.callsign, 'Solar_02');
-  assert.equal(init.solarDefense.units.length, 8);
+  assert.equal(init.solarDefense.units.length, 24);
   assert.ok(init.solarDefense.earthDetectabilityPct < 0.1);
 });
 
-test('Solar defense deploys sequential units (Solar_09+), patrols, and turns back off-world arrivals invisibly to Earth', () => {
+test('Solar defense deploys sequential units (Solar_25+), patrols, and turns back off-world arrivals invisibly to Earth', () => {
   const init = createInitialMitekBridgeState();
   const expanded = addSolarDefenseUnits(init, 2, { source: 'ui' });
   assert.equal(expanded.ok, true);
   if (expanded.ok) {
-    assert.equal(expanded.added[0]?.callsign, 'Solar_09');
-    assert.equal(expanded.added[1]?.callsign, 'Solar_10');
-    assert.equal(expanded.state.solarDefense.units.length, 10);
+    assert.equal(expanded.added[0]?.callsign, 'Solar_25');
+    assert.equal(expanded.added[1]?.callsign, 'Solar_26');
+    assert.equal(expanded.state.solarDefense.units.length, 26);
 
     const sweep = runSolarDefensePatrolCycle(expanded.state, { source: 'subagent' });
     assert.equal(sweep.ran, true);
@@ -53,7 +54,7 @@ test('Mitek_1 subagent executes exact Polish Solar Defense mission prompt and ad
   assert.equal(res.state.solarDefense.active, true);
   assert.equal(res.state.solarDefense.offWorldArrivalLockdown, true);
   assert.equal(res.state.solarDefense.earthStealthMode, true);
-  assert.ok(res.state.solarDefense.units.length >= 10);
+  assert.ok(res.state.solarDefense.units.length === 26);
   assert.equal(res.state.solarDefense.units[0]?.callsign, 'Solar_01');
   assert.ok(res.state.solarDefense.earthDetectabilityPct < 0.1);
 
@@ -104,7 +105,7 @@ test('Linux_shadow_si_vm subagent transfers Solar_01 to external custodian, pres
   assert.equal(solar01?.assignedTo, 'Chińskie Służby Specjalne Ludowe');
   assert.equal(solar01?.transferAuthorizedBy, 'Linux_shadow_si_vm');
   assert.match(xferRes.reply, /Solar_01.*Chińskie Służby Specjalne Ludowe/is);
-  assert.equal(xferRes.state.solarDefense.units.length, 8);
+  assert.equal(xferRes.state.solarDefense.units.length, 24);
 
   // Patrol sweep must not overwrite transferred status
   const swept = runSolarDefensePatrolCycle(xferRes.state, { source: 'subagent' });
@@ -132,3 +133,15 @@ test('Linux_shadow_si_vm subagent transfers Solar_01 to external custodian, pres
 });
 
 
+
+test('Solar keeps all ships on reload and accepts repeated expansions with unique callsigns', () => {
+  const init = createInitialMitekBridgeState();
+  const expanded = configureSolarDefensePlan(init, { targetTotalUnits: 1000 });
+  const result = addSolarDefenseUnits(expanded.state, 25);
+  assert.ok(result.ok);
+  const loaded = normalizeSolarDefensePlan(JSON.parse(JSON.stringify(result.state.solarDefense)));
+  assert.equal(loaded.units.length, 1025);
+  assert.equal(new Set(loaded.units.map(u => u.callsign)).size, 1025);
+  assert.equal(loaded.units.at(-1)?.callsign, 'Solar_1025');
+  assert.equal(configureSolarDefensePlan(init, { targetTotalUnits: 1e30 }).state, init);
+});

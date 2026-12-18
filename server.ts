@@ -1,11 +1,14 @@
-import { attachmentStore } from './src/core/attachmentStore.ts';
+import { runtimeVault } from './src/core/runtimeVault.ts';
+import { purgeChatRecords } from './src/core/chatPrivacy.ts';
+import { attachmentStore, MAX_MULTIPART_BYTES } from './src/core/attachmentStore.ts';
 import {
   installNetworkGuard,
+  isDoubleVpnVerified,
   isKernelIsolationActive,
   readVerifiedVpnProof,
   setVpnDisabled,
 } from './scripts/network-runtime.mjs';
-import { atomicPrivateWriteFile, ensurePrivateDirectory, loadSnapshot, saveSnapshot, readPrivateFile, parseAdminRecord } from './src/core/privateRuntimeStore.ts';
+import { atomicPrivateWriteFile, ensurePrivateDirectory, readPrivateFile, parseAdminRecord } from './src/core/privateRuntimeStore.ts';
 import { enforceRuntimeVpn } from './src/core/runtimeVpn.ts';
 import {
   ADMIN_PASSCODE_MIN_LENGTH,
@@ -128,7 +131,8 @@ const PORT = Number(readCliFlag('--port') ?? resolvedEnvPort ?? 3000);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error('Invalid server port');
 
 const ingress = createIngressPolicy(PORT, isKernelIsolationActive(), process.env);
-const isProd = ingress.remote || process.env.NODE_ENV === 'production';
+// The AI Studio development container uses Vite even when its operator is remote.
+const isProd = (ingress.remote && !ingress.aistudioPreview) || process.env.NODE_ENV === 'production';
 if (ingress.vpn) installNetworkGuard();
 const vpnReady = () => !ingress.vpn || readVerifiedVpnProof() !== null;
 const WORKSPACE_ROOT = path.resolve(process.cwd());
@@ -142,7 +146,7 @@ const DATA_DIR = path.join(RUNTIME_MIRROR_ROOT, 'data');
 ensurePrivateDirectory(DATA_DIR);
 const SUBAGENT_DIR = path.join(RUNTIME_MIRROR_ROOT, 'mitek_1');
 const ANASTAZJA_SUBAGENT_DIR = path.join(RUNTIME_MIRROR_ROOT, 'anastazja_os');
-const STATE_FILE = path.join(DATA_DIR, 'mitek-bridge-state.json');
+const vault = runtimeVault(RUNTIME_MIRROR_ROOT);
 const SUBAGENT_MANIFEST_FILE = path.join(SUBAGENT_DIR, 'subagent-aistudio-connection.json');
 const VM_SUBAGENT_MANIFEST_FILE = path.join(SUBAGENT_DIR, 'linux_shadow_si_vm-connection.json');
 const ADMIN_AUTH_FILE = path.join(DATA_DIR, 'shadow-admin-auth.json');
@@ -171,12 +175,10 @@ function timingSafeTextEqual(a: string, b: string): boolean {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function getAdminAuthMode(): 'loopback' | 'claim_required' | 'token_required' {
+function getAdminAuthMode(): 'claim_required' | 'token_required' {
+  if (ingress.remote) return 'token_required';
   if (process.env.SHADOW_ADMIN_TOKEN?.trim()) {
     return 'token_required';
-  }
-  if (!isProd && !cachedAdminAuthRecord && !persistedAdminAuthInvalid) {
-    return 'loopback';
   }
   if (cachedAdminAuthRecord || persistedAdminAuthInvalid) {
     return 'token_required';
@@ -193,7 +195,7 @@ function extractAdminBearerOrHeader(req: express.Request): string {
 }
 
 function isTrustedLocalRequest(req: express.Request): boolean {
-  return isDirectLoopbackRequest(req, PORT) || (ingress.aistudioPreview && ingress.allows(req));
+  return !ingress.remote && isDirectLoopbackRequest(req, PORT);
 }
 
 function isAuthorizedAdminRequest(req: express.Request): boolean {
@@ -202,9 +204,7 @@ function isAuthorizedAdminRequest(req: express.Request): boolean {
   // Keep the API's bearer header and accept UTF-8 passwords via JSON for local logins.
   const candidate = !expected && !ingress.remote && !header && typeof req.body?.passcode === 'string'
     ? req.body.passcode.trim() : header;
-  if (getAdminAuthMode() === 'loopback' && isTrustedLocalRequest(req)) {
-    return true;
-  }
+  if (ingress.setupRequired || (ingress.remote && !expected)) return false;
   if (expected) {
     return candidate.length > 0 && timingSafeTextEqual(candidate, expected);
   }
@@ -219,7 +219,7 @@ function isAuthorizedAdminRequest(req: express.Request): boolean {
 function loadInitialBridgeState(): MitekBridgeState {
   const proof = readVerifiedVpnProof();
   const fallback = createInitialMitekBridgeState(undefined, proof ? new Date(proof.timestamp).toISOString() : null);
-  const parsed = loadSnapshot(STATE_FILE) as Partial<MitekBridgeState> | null;
+  const parsed = vault.load() as Partial<MitekBridgeState> | null;
   if (!parsed) return fallback;
   return syncSubagentState({
     ...fallback,
@@ -242,7 +242,12 @@ function loadInitialBridgeState(): MitekBridgeState {
 }
 
 let bridgeState = loadInitialBridgeState();
-const chatFiles = attachmentStore(RUNTIME_MIRROR_ROOT);
+// Only the kernel-isolated server can provide credentials. The guard checks every connection and retry.
+function verifiedProviderKey() {
+  return ingress.vpn && !bridgeState.localLockdown.active && !bridgeState.doubleVpn.vpnDisabled &&
+    bridgeState.doubleVpn.tunnelActive && isDoubleVpnVerified() ? process.env.GEMINI_API_KEY : undefined;
+}
+const chatFiles = attachmentStore(RUNTIME_MIRROR_ROOT, vault);
 const currentFiles = () => bridgeState.chatMessages.flatMap(m => m.attachments ?? []);
 function pruneFiles() {
   try { chatFiles.prune(new Set(currentFiles().map(f => f.id))); }
@@ -269,6 +274,13 @@ function purgeLegacyRuntimeArtifactsFromDisk(): void {
   }
 }
 
+function syncHostFile(destination: string, value: string) {
+  try {
+    if (readPrivateFile(destination, Buffer.byteLength(value)) === value) return;
+  } catch { /* Missing or changed. The atomic writer rechecks the destination. */ }
+  atomicPrivateWriteFile(destination, value);
+}
+
 function writeHostConfigs(): void {
   try {
     const fsEntries = bridgeState.vmOs?.filesystem || [];
@@ -278,7 +290,7 @@ function writeHostConfigs(): void {
       for (const entry of fsEntries) {
         if (entry.path.startsWith('/etc/anastazja/') && entry.kind === 'file' && entry.content) {
           const fileName = path.basename(entry.path);
-          atomicPrivateWriteFile(path.join(anastazjaDir, fileName), entry.content);
+          syncHostFile(path.join(anastazjaDir, fileName), entry.content);
         }
       }
       purgeLegacyRuntimeArtifactsFromDisk();
@@ -290,7 +302,7 @@ function writeHostConfigs(): void {
       if (entry.path.startsWith('/etc/mitek1/') && entry.kind === 'file' && entry.content) {
         const fileName = path.basename(entry.path);
         const targetPath = path.join(etcDir, fileName);
-        atomicPrivateWriteFile(targetPath, entry.content);
+        syncHostFile(targetPath, entry.content);
       }
     }
   } catch {
@@ -310,6 +322,7 @@ function writeSubagentManifest(): void {
     const manifestPayload = JSON.stringify(
       {
         ...bridgeState.subagent,
+        recentCommands: undefined, lastCommandReply: undefined, lastCommandSummary: undefined,
         vmSubagentName: activeAgent,
         sourceVessel: bridgeState.subagent.vesselName,
         projectName: projectSnapshot.projectName,
@@ -328,13 +341,13 @@ function writeSubagentManifest(): void {
     );
     if (anastazjaMode) {
       ensurePrivateDirectory(ANASTAZJA_SUBAGENT_DIR);
-      atomicPrivateWriteFile(path.join(ANASTAZJA_SUBAGENT_DIR, 'anastazja_os-connection.json'), manifestPayload);
-      atomicPrivateWriteFile(path.join(ANASTAZJA_SUBAGENT_DIR, 'subagent-aistudio-connection.json'), manifestPayload);
+      vault.write(path.join(ANASTAZJA_SUBAGENT_DIR, 'anastazja_os-connection.json'), manifestPayload);
+      vault.write(path.join(ANASTAZJA_SUBAGENT_DIR, 'subagent-aistudio-connection.json'), manifestPayload);
       purgeLegacyRuntimeArtifactsFromDisk();
     } else {
       ensurePrivateDirectory(SUBAGENT_DIR);
-      atomicPrivateWriteFile(SUBAGENT_MANIFEST_FILE, manifestPayload);
-      atomicPrivateWriteFile(VM_SUBAGENT_MANIFEST_FILE, manifestPayload);
+      vault.write(SUBAGENT_MANIFEST_FILE, manifestPayload);
+      vault.write(VM_SUBAGENT_MANIFEST_FILE, manifestPayload);
     }
     writeHostConfigs();
   } catch {
@@ -344,22 +357,24 @@ function writeSubagentManifest(): void {
 
 refreshVerifiedNetworkState();
 writeSubagentManifest();
-writeHostConfigs();
+let committedState = bridgeState;
 
 function persistNow(client?: express.Response | WebSocket): boolean {
   try {
     refreshVerifiedNetworkState();
     // Commit before acknowledging the mutation, without a pending timer.
-    saveSnapshot(STATE_FILE, {
+    vault.save({
       ...bridgeState,
       chatMessages: sanitizeServerChatHistory(bridgeState.chatMessages, 120),
       missionLog: bridgeState.missionLog.slice(0, 80),
     });
+    committedState = bridgeState;
     pruneFiles();
     writeSubagentManifest();
-    writeHostConfigs();
     return true;
   } catch {
+    bridgeState = committedState;
+    refreshVerifiedNetworkState();
     const message = 'Nie zapisano stanu. Sprawdź wolne miejsce, uprawnienia i limit 2 MiB.';
     console.error(message);
     if (client instanceof WebSocket) client.close(1011, 'State persistence failed');
@@ -402,9 +417,11 @@ function sendWs(ws: WebSocket, message: WsServerMessage): void {
   }
 }
 
-function broadcastWs(message: WsServerMessage): void {
+function broadcastWs(message: Extract<WsServerMessage, { type: 'bridge:state' | 'chat:sync' }>): void {
   refreshVerifiedNetworkState();
-  const payload = JSON.stringify({ ...message, state: bridgeState });
+  if (!clients.size) return;
+  // The full chat is already in state. Never serialize or send it twice in one frame.
+  const payload = JSON.stringify({ type: message.type, state: bridgeState });
   for (const ws of clients.keys()) {
     if (ws.readyState === WebSocket.OPEN) {
       if (!canBroadcastToClient(ws)) {
@@ -430,7 +447,7 @@ async function startServer(): Promise<void> {
   app.set('query parser', false);
 
   const securityTracker = createRuntimeSecurityTracker(undefined, {
-    enforceSingleOperator: isProd || getAdminAuthMode() !== 'loopback',
+    enforceSingleOperator: true,
   });
 
   let auditWindow = 0;
@@ -619,6 +636,11 @@ async function startServer(): Promise<void> {
         });
         return;
       }
+      // Polling, restores and WebSocket heartbeats must not prolong idle sessions.
+      res.locals.operatorSessionId = verified.session.sessionId;
+      if (req.method === 'POST' && pathUrl === '/security/shield/activity') {
+        res.locals.activitySession = verified.session;
+      }
       securityTracker.metrics.hmacFramesVerified += 1;
     }
 
@@ -682,6 +704,7 @@ async function startServer(): Promise<void> {
             ? 'custom_preview'
             : 'loopback',
       remoteAuthRequired: ingress.remote,
+      setupRequired: ingress.setupRequired,
       vpnReady: vpnReady(),
       adminTokenConfigured: Boolean(process.env.SHADOW_ADMIN_TOKEN?.trim()),
       persistedPasscodeInvalid: persistedAdminAuthInvalid,
@@ -711,7 +734,7 @@ async function startServer(): Promise<void> {
       `${SHIELD_SESSION_COOKIE}=${encodeURIComponent(token)}`,
       'Path=/api/security/shield',
       'HttpOnly',
-      'Max-Age=14400',
+      token ? 'Max-Age=14400' : 'Max-Age=0',
     ];
     if (ingress.preview) {
       attrs.push('Secure', 'SameSite=None', 'Partitioned');
@@ -748,6 +771,20 @@ async function startServer(): Promise<void> {
       expiresAtMs: verified.session.expiresAtMs,
       keyEpoch: verified.session.keyEpoch,
     });
+  });
+
+  app.post('/api/security/shield/activity', (req, res) => {
+    if (!isAuthorizedOperatorAdminRequest(req)) return res.sendStatus(403);
+    res.locals.activitySession.lastActivityMs = Date.now();
+    res.sendStatus(204);
+  });
+
+  app.post('/api/security/shield/logout', (req, res) => {
+    if (!isAuthorizedOperatorAdminRequest(req)) return res.sendStatus(403);
+    securityTracker.antiEavesdropShield.revokeSession(res.locals.operatorSessionId);
+    setShieldSessionCookie(res, '');
+    disconnectStaleOperatorSockets();
+    res.sendStatus(204);
   });
 
   app.post('/api/security/shield/claim', (req, res) => {
@@ -804,28 +841,6 @@ async function startServer(): Promise<void> {
     }
     const reqIpKey = extractClientRateLimitKey(req);
     const reqUa = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : 'unknown';
-    if (getAdminAuthMode() === 'loopback') {
-      const existingCookie = readCookieValue(req, SHIELD_SESSION_COOKIE);
-      const verified = securityTracker.antiEavesdropShield.verifySessionToken(existingCookie, Date.now(), {
-        userAgent: reqUa,
-        ipKey: reqIpKey,
-      });
-      if (
-        verified.valid &&
-        verified.session &&
-        existingCookie &&
-        securityTracker.antiEavesdropShield.isSessionAllowedUnderLock(verified.session.sessionId)
-      ) {
-        res.json({
-          ok: true,
-          sessionId: verified.session.sessionId,
-          token: existingCookie,
-          expiresAtMs: verified.session.expiresAtMs,
-          keyEpoch: verified.session.keyEpoch,
-        });
-        return;
-      }
-    }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const opCheck = verifyAndNormalizeSoleOperator(body.label);
     if (!opCheck.allowed) {
@@ -1203,7 +1218,7 @@ async function startServer(): Promise<void> {
       try {
         const result = await executeMitek1SubagentCommand(bridgeState, command, {
           channel: 'aistudio_api',
-          apiKey: process.env.GEMINI_API_KEY,
+          apiKey: verifiedProviderKey(),
           projectSnapshot,
           workspaceRoot: WORKSPACE_ROOT,
         });
@@ -1262,7 +1277,6 @@ async function startServer(): Promise<void> {
       setVpnDisabled(true);
     }
     if (!persistNow(res)) return;
-    writeSubagentManifest();
     broadcastWs({ type: 'bridge:state', state: bridgeState });
     res.status(result.ok ? 200 : 403).json({
       ok: result.ok,
@@ -1440,6 +1454,10 @@ async function startServer(): Promise<void> {
       },
       { source: 'ui' },
     );
+    if (next.error) {
+      res.status(400).json({ ok: false, error: next.error });
+      return;
+    }
     bridgeState = next.state;
     if (!persistNow(res)) return;
     broadcastWs({ type: 'bridge:state', state: bridgeState });
@@ -1742,7 +1760,6 @@ async function startServer(): Promise<void> {
       bridgeState = syncSubagentState(migrated.state);
       purgeLegacyRuntimeArtifactsFromDisk();
       if (!persistNow(res)) return;
-      writeSubagentManifest();
       broadcastWs({ type: 'bridge:state', state: bridgeState });
       res.json({ ok: true, summary: migrated.summary, reply: migrated.replyText, state: bridgeState });
       return;
@@ -1766,7 +1783,6 @@ async function startServer(): Promise<void> {
     bridgeState = syncSubagentState(migrated.state);
     purgeLegacyRuntimeArtifactsFromDisk();
     if (!persistNow(res)) return;
-    writeSubagentManifest();
     broadcastWs({ type: 'bridge:state', state: bridgeState });
     res.json({
       ok: true,
@@ -1800,7 +1816,6 @@ async function startServer(): Promise<void> {
     bridgeState = nextState;
     purgeLegacyRuntimeArtifactsFromDisk();
     if (!persistNow(res)) return;
-    writeSubagentManifest();
     broadcastWs({ type: 'bridge:state', state: bridgeState });
     res.json({
       ok: true,
@@ -1912,13 +1927,18 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, state: bridgeState });
   });
 
+  let activeDownloads = 0;
+  let activeUploads = 0;
   app.get('/api/chat/files/:id', (req, res) => {
     if (!isAuthorizedOperatorAdminRequest(req)) return res.sendStatus(403);
     if (!/^[a-f0-9-]{36}$/.test(req.params.id)) return res.sendStatus(400);
     const file = currentFiles().find(f => f.id === req.params.id);
     if (!file) return res.sendStatus(404);
     try {
+      if (activeDownloads >= 4) return res.sendStatus(429);
       const stream = chatFiles.read(file.id);
+      activeDownloads++;
+      res.once('close', () => { activeDownloads--; });
       stream.on('error', () => { if (!res.headersSent) res.sendStatus(404); else res.destroy(); });
       res.on('close', () => stream.destroy());
       res
@@ -1938,6 +1958,12 @@ async function startServer(): Promise<void> {
     }
     let upload: Awaited<ReturnType<typeof chatFiles.receive>> | undefined;
     if (req.is('multipart/form-data')) {
+      if (Number(req.headers['content-length']) > MAX_MULTIPART_BYTES || activeUploads >= 2) {
+        res.set('Connection', 'close').status(activeUploads >= 2 ? 429 : 413)
+          .json({ ok: false, error: 'Zbyt duży transfer lub za dużo równoległych wysyłek.' });
+        return;
+      }
+      activeUploads++;
       try {
         upload = await chatFiles.receive(req);
         if (res.destroyed) { upload.discard(); return; }
@@ -1948,7 +1974,7 @@ async function startServer(): Promise<void> {
       } catch {
         res.status(400).json({ ok: false, error: 'Nie udało się przesłać plików. Sprawdź format, rozmiar (maks. 25 MiB/plik, 50 MiB łącznie) i miejsce na dysku.' });
         return;
-      }
+      } finally { activeUploads--; }
     }
     const files = upload?.files ?? [];
     if (!isOperatorChatPayload(req.body)) {
@@ -2025,13 +2051,13 @@ async function startServer(): Promise<void> {
         pruneFiles();
         return;
       }
-      broadcastWs({ type: 'chat:sync', chatMessages: bridgeState.chatMessages, state: bridgeState });
+      broadcastWs({ type: 'chat:sync', state: bridgeState });
 
       const revision = bridgeState.syncRevision;
       try {
         const result = await processBridgeChatTurn(bridgeState, text, {
           documents: files.length ? files.map(f => ({ name: f.meta.name, text: f.text })) : undefined,
-          apiKey: process.env.GEMINI_API_KEY,
+          apiKey: verifiedProviderKey(),
           channel: reqChannel,
           engineMode: reqEngineMode,
           chatMode: reqChatMode,
@@ -2042,19 +2068,15 @@ async function startServer(): Promise<void> {
         const actions = result.replyMessages.flatMap((m) => m.actions ?? []);
         const blocked = actions.some((a) => a.status === 'blocked');
         const errored = actions.some((a) => a.status === 'error');
-        const summary =
-          actions[0]?.summary ||
-          `[${reqChannel}] ${result.replyMessage.content.split('\n')[0]}` ||
-          'Przetworzono wiadomość w czacie Anastazja_Os.';
         const mergedWithRevision: MitekBridgeState = {
           ...result.state,
           syncRevision: Math.max(bridgeState.syncRevision, result.state.syncRevision) + 1,
         };
         bridgeState = recordSubagentExecution(mergedWithRevision, {
           channel: 'aistudio_chat',
-          command: `[${reqChannel}] ${text}`,
+          command: 'chat',
           status: errored ? 'error' : blocked ? 'blocked' : 'ok',
-          summary,
+          summary: 'Czat',
           durationMs: Date.now() - startedAt,
           appendMissionLogEntry: false,
         });
@@ -2062,7 +2084,7 @@ async function startServer(): Promise<void> {
           ? rotateActiveOperatorChannelKeys(req, res)
           : null;
         if (!persistNow(res)) return;
-        broadcastWs({ type: 'chat:sync', chatMessages: bridgeState.chatMessages, state: bridgeState });
+        broadcastWs({ type: 'chat:sync', state: bridgeState });
         res.json({
           ok: true,
           state: bridgeState,
@@ -2072,7 +2094,6 @@ async function startServer(): Promise<void> {
           ...(rotated?.replacementSession ? { rotatedSession: rotated.replacementSession } : {}),
         });
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
         const classified = classifyNeuralApiError(err);
         if (!canMutate(req, res, revision)) return;
         if (classified.statusCode === 400) {
@@ -2085,10 +2106,10 @@ async function startServer(): Promise<void> {
           };
           console.info('[chat/send] blocked input filtered cleanly (400)');
         } else {
-          console.warn('[chat/send] failed:', redactSensitiveText(errMsg).slice(0, 240));
+          console.warn('[chat/send] failed', classified.statusCode);
         }
         if (!persistNow(res)) return;
-        broadcastWs({ type: 'chat:sync', chatMessages: bridgeState.chatMessages, state: bridgeState });
+        broadcastWs({ type: 'chat:sync', state: bridgeState });
         res.status(classified.statusCode).json({
           ok: false,
           error: classified.userMessage,
@@ -2108,12 +2129,12 @@ async function startServer(): Promise<void> {
       ? [buildAnastazjaWelcomeMessage(nowIso)]
       : createInitialMitekBridgeState(nowIso).chatMessages;
     bridgeState = {
-      ...bridgeState,
+      ...purgeChatRecords(bridgeState),
       syncRevision: bridgeState.syncRevision + 1,
       chatMessages: freshMessages,
     };
     if (!persistNow(res)) return;
-    broadcastWs({ type: 'chat:sync', chatMessages: bridgeState.chatMessages, state: bridgeState });
+    broadcastWs({ type: 'chat:sync', state: bridgeState });
     res.json({ ok: true, state: bridgeState });
   });
 
@@ -2155,7 +2176,7 @@ async function startServer(): Promise<void> {
     }
     bridgeState = nextState;
     if (!persistNow(res)) return;
-    broadcastWs({ type: 'chat:sync', chatMessages: bridgeState.chatMessages, state: bridgeState });
+    broadcastWs({ type: 'chat:sync', state: bridgeState });
     res.json({ ok: true, pinned: nextPinned, state: bridgeState });
   });
 
@@ -2318,6 +2339,10 @@ async function startServer(): Promise<void> {
     if (!fs.existsSync(path.join(distDir, 'index.html'))) {
       throw new Error('Production deployment requires npm run build first.');
     }
+    // Vite fingerprints generated bundles. HTML and authenticated responses stay uncached.
+    app.use('/assets', express.static(path.join(distDir, 'assets'), {
+      index: false, maxAge: '1y', immutable: true, fallthrough: false,
+    }));
     app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -2327,7 +2352,7 @@ async function startServer(): Promise<void> {
 
   app.use(((err, _req, res, next) => {
     if (res.headersSent) return next(err);
-    const status = [400, 413, 415].includes(err?.status) ? err.status : 500;
+    const status = [400, 404, 413, 415].includes(err?.status) ? err.status : 500;
     if (status === 400) securityTracker.metrics.malformedJsonBlocked += 1;
     res.status(status).set('Cache-Control', 'no-store').json({
       ok: false, error: status === 500 ? 'Błąd serwera.' : 'Nieprawidłowe dane żądania.',
@@ -2337,14 +2362,12 @@ async function startServer(): Promise<void> {
   const httpServer = http.createServer({
     maxHeaderSize: 16384, headersTimeout: 15_000, requestTimeout: 0,
   }, app);
-  // Keep the normal body deadline, but allow active multipart transfers to continue.
+  // The absolute deadline also covers clients that send a slow trickle of bytes.
   httpServer.prependListener('request', (req, res) => {
-    if (req.method === 'POST' && req.url === '/api/chat/send' &&
-        req.headers['content-type']?.startsWith('multipart/form-data')) {
-      req.setTimeout(45000, () => { if (!req.complete) req.destroy(); });
-      return;
-    }
-    const deadline = setTimeout(() => { if (!req.complete) req.destroy(); }, 45000).unref();
+    const multipart = req.method === 'POST' && req.url === '/api/chat/send' &&
+      req.headers['content-type']?.startsWith('multipart/form-data');
+    if (multipart) req.setTimeout(45000, () => { if (!req.complete) req.destroy(); });
+    const deadline = setTimeout(() => { if (!req.complete) req.destroy(); }, multipart ? 120000 : 45000).unref();
     res.once('close', () => clearTimeout(deadline));
   });
   const extractWsIpKey = (req: http.IncomingMessage): string => {

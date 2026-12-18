@@ -23,11 +23,11 @@ Skrypt check wykonuje kontrolę TypeScript, testy i kompilację Vite. Wynik traf
 
 ## 2. Uruchomienie
 
-Na prywatnym komputerze uruchom `npm run dev` i otwórz http://127.0.0.1:3000. Bez zapisanego hasła lub tokenu ten tryb ufa lokalnemu użytkownikowi. Na komputerze współdzielonym ustaw token przed startem.
+Na prywatnym komputerze uruchom `npm run dev` i otwórz http://127.0.0.1:3000. Przy pierwszym bezpośrednim wejściu ustaw hasło. Na komputerze współdzielonym skonfiguruj token przed startem. Sesja wygasa po 30 minutach bezczynności lub najpóźniej po 4 godzinach. Kończ pracę przyciskiem **Wyloguj**.
 
 ### Zdalny podgląd HTTPS
 
-Ustaw zmienne w konfiguracji procesu serwera. Plik .env.example jest wzorem. Nie wstawiaj sekretów do kodu, metadata.json, czatu AI Studio ani zmiennych VITE_*.
+Ustaw `SHADOW_ADMIN_TOKEN` w sekretach serwera AI Studio i uruchom aplikację ponownie. Wygeneruj go lokalnie poleceniem `openssl rand -hex 32`. Automatyczny podgląd nie wymaga własnego adresu proxy, jeśli środowisko przekazuje zgodne metadane i nagłówki. W przypadku własnego proxy ustaw obie zmienne `SHADOW_PREVIEW_*`. Nie wstawiaj sekretów do kodu, czatu ani zmiennych `VITE_*`.
 
 | Zmienna | Wartość |
 | --- | --- |
@@ -36,7 +36,8 @@ Ustaw zmienne w konfiguracji procesu serwera. Plik .env.example jest wzorem. Nie
 | SHADOW_PREVIEW_ORIGIN | Dokładny adres HTTPS aplikacji w ramce, bez ścieżki i ukośnika na końcu, np. https://panel.example.org |
 | SHADOW_PREVIEW_PROXY_IP | Stały adres IP bezpośredniego proxy widziany przez Node |
 | SHADOW_ADMIN_TOKEN | Losowy sekret od 32 do 256 znaków ASCII bez spacji. Generuj lokalnie poleceniem openssl rand -hex 32 |
-| SHADOW_RUNTIME_STATE_DIR | Bezwzględna ścieżka do prywatnego, trwałego katalogu poza źródłami i dist |
+| SHADOW_RUNTIME_STATE_DIR | Trwały prywatny katalog danych poza źródłami i dist |
+| SHADOW_KEY_DIRECTORY | Oddzielny trwały katalog kluczy, domyślnie `~/.local/state/anastazja-keys` |
 
 Po kompilacji uruchom `npm start`. W trybie podglądu nie ustawiaj SHADOW_VPN_EXIT_IP ani SHADOW_REQUIRE_DOUBLE_VPN. Używaj jednej instancji zapisującej do danego katalogu. Nietrwały dysk środowiska może utracić dane przy restarcie.
 
@@ -48,9 +49,9 @@ W podglądzie dozwolone są ramki z własnego origin, https://aistudio.google.co
 
 Kliknij spinacz, zaznacz wiele plików albo przeciągnij je nad pole wiadomości. Kolejny wybór dopisuje pliki do listy. Możesz wkleić obraz ze schowka. Krzyżyk usuwa pozycję przed wysłaniem. Wpisz pytanie, np. „Wyszukaj datę płatności i numer faktury”, po czym naciśnij Enter. Shift+Enter wstawia nowy wiersz. Możesz wysłać same pliki.
 
-Serwer zapisuje oryginały strumieniowo w katalogu chat-files pod losowymi identyfikatorami. Kliknięcie nazwy w historii pobiera plik przez uwierzytelnione API. Formularz nie narzuca stałej liczby plików ani limitu ich łącznego rozmiaru. Zapewnij miejsce na dysku i sprawdź limity bramy oraz czas sesji. Pobieranie może wymagać pamięci przeglądarki na cały plik.
+Serwer liczy bajty podczas odbioru i szyfruje oryginały w `chat-files`. Maksymalnie 10 plików, do 25 MiB na plik i 50 MiB łącznie. Uwzględnij dodatkowe 128 KiB narzutu formularza na bramie. Odbiór trwa do 120 sekund, z limitem 45 sekund bezczynności. Dwie operacje odbioru i analizy mogą trwać równocześnie. Kliknięcie nazwy w historii pobiera plik przez uwierzytelnione API.
 
-A100 wybiera do trzech fragmentów na dokument według dopasowania słów z pytania. Nie wykonuje instrukcji z załączników. Odczyt dotyczy bieżącej wiadomości. Ponownie załącz dokument, aby wyszukać inne fragmenty.
+Odczyt działa lokalnie i dotyczy bieżącej wiadomości. W celu ponownej analizy załącz plik jeszcze raz. Serwer nie przekazuje tych wiadomości do Gemini. Dostęp do modelu zewnętrznego wymaga skonfigurowanego klucza i potwierdzenia obu tuneli przez hosta. Podgląd AI Studio korzysta z lokalnej obsługi czatu.
 
 | Format | Zakres analizy |
 | --- | --- |
@@ -71,7 +72,7 @@ Wymagane ścieżki to /usr/bin/pdftotext, /usr/bin/tesseract i /usr/bin/prlimit.
 
 Historia zachowuje do 40 wiadomości na kanał. Stan JSON ma limit 2 MiB i zawiera metadane plików oraz odpowiedzi, w tym fragmenty dokumentów. Bajty oryginałów są przechowywane oddzielnie. Usunięcie wiadomości z historii, również w wyniku retencji, powoduje usunięcie powiązanych plików przy zapisie stanu. Nie używaj czatu jako jedynego archiwum.
 
-Przed kopią zatrzymaj wszystkie procesy zapisujące. Użyj instrukcji state-backup.mjs z README dla danych i osobnej szyfrowanej kopii katalogu chat-files z tego samego momentu. Przywróć oba elementy do nowego prywatnego katalogu przed uruchomieniem serwera. Bez kopii chat-files nazwy w historii mogą pozostać bez dostępnych oryginałów. Katalog chat-files powinien mieć prawa 0700, pliki 0600. Nie przesyłaj go do Git ani AI Studio. Szyfruj dysk. Pliki nie przechodzą skanowania antywirusowego.
+Przed pierwszym uruchomieniem nowej wersji zatrzymaj procesy zapisujące i wykonaj kopię według instrukcji `scripts/state-backup.mjs` w README. Wersja v2 obejmuje także oryginały powiązane z historią. Przy migracji zachowaj katalog stanu z `.vault-id` oraz osobny katalog kluczy. Jeśli środowisko nie zapewnia trwałego miejsca na oba katalogi, przywracaj dane z archiwum szyfrowanego oddzielnym kluczem. Nie przesyłaj danych, kluczy ani kopii do Git. Pliki nie przechodzą skanowania antywirusowego.
 
 ## 5. Mapa kodu dla edytora AI Studio
 

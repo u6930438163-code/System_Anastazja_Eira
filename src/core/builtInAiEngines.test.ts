@@ -116,7 +116,7 @@ describe('built-in AI chat channels (Mitek_1, Linux_Shadow_SI_VM, Wszyscy)', () 
     });
     assert.equal(tFleet.replyMessages.length, 2);
     assert.match(tFleet.replyMessages[0].content, /Mitek_1/);
-    assert.match(tFleet.replyMessages[0].content, /8/);
+    assert.match(tFleet.replyMessages[0].content, /24/);
     assert.match(tFleet.replyMessages[1].content, /Linux_Shadow_SI_VM/);
 
     const direct = runBuiltInChannelTurn(tFleet.state, 'Chcę nawiązać luźną rozmowę o kosmosie', 'all');
@@ -578,7 +578,7 @@ describe('built-in AI chat channels (Mitek_1, Linux_Shadow_SI_VM, Wszyscy)', () 
       projectSnapshot: mockSnapshot,
     });
     assert.equal(tSolarRep.replyMessages[0].actions?.[0]?.action, 'solar_defense_status');
-    assert.match(tSolarRep.replyMessages[0].content, /Solar_01–Solar_08/);
+    assert.match(tSolarRep.replyMessages[0].content, /Solar_01–Solar_24/);
 
     const tHealth = await processBridgeChatTurn(base, 'Czy wszystko działa?', {
       channel: 'linux_shadow_si_vm',

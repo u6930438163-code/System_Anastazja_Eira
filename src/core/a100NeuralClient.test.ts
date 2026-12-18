@@ -219,12 +219,19 @@ test('free chat in Wszyscy uses A100 and persists separate replies from both par
   });
 
   const prompt = 'Co ciekawego możemy dziś wspólnie omówić?';
-  const turn = await processBridgeChatTurn(connectedBridgeFixture(), prompt, {
+  const local = await processBridgeChatTurn(connectedBridgeFixture(), 'Odczytaj plik SECRET_INPUT', {
+    apiKey: 'inert-a100-all-test-key', channel: 'all',
+    documents: [{ name: 'SECRET_FILE.txt', text: 'SECRET_PASSAGE' }],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(JSON.stringify(local.state.chatMessages), /SECRET_PASSAGE/);
+  const turn = await processBridgeChatTurn(local.state, prompt, {
     apiKey: 'inert-a100-all-test-key',
     channel: 'all',
   });
 
   assert.equal(requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(requests), /SECRET_(INPUT|FILE|PASSAGE)/);
   assert.equal(requests[0].model, A100_NEURAL_MODEL);
   assert.match(requests[0].system_instruction, /kanał: Wszyscy/i);
   assert.match(requests[0].input, new RegExp(prompt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -238,65 +245,35 @@ test('free chat in Wszyscy uses A100 and persists separate replies from both par
   assert.ok(turn.state.chatMessages.some((message) => message.id === turn.replyMessages[1].id));
 });
 
-test('free conversation uses live A100 neural core when VPN is completely disabled (vpnDisabled=true) without falling back to local templates', async t => {
+test('direct mode and Air-Gap keep chat and subagent requests local even with a key', async t => {
   const { GoogleGenAI } = await import('@google/genai');
   const { disableVpnCompletely } = await import('./doubleVpnGuard.ts');
   const { executeMitek1SubagentCommand } = await import('./mitekSubagent.ts');
   const { setBridgeAirGap } = await import('./mitekBridgeEngine.ts');
-
+  const { connectedBridgeFixture } = await import('./testFixtures.ts');
   const descriptor = Object.getOwnPropertyDescriptor(GoogleGenAI.prototype, 'interactions')!;
-  let callCount = 0;
+  let calls = 0;
   Object.defineProperty(GoogleGenAI.prototype, 'interactions', {
-    configurable: true,
-    get: () => ({
-      create: async () => {
-        callCount += 1;
-        return {
-          output_text: JSON.stringify({
-            intentCommand: '',
-            mitek1: 'Czarne dziury to obszary czasoprzestrzeni o tak silnej grawitacji, że nic nie może ich opuścić.',
-            linuxVm: 'Hej Mateusz! Chętnie pogadam o wszystkim — czarne dziury powstają m.in. po zapadnięciu się masywnych gwiazd.',
-          }),
-        };
-      },
-    }),
+    configurable: true, get: () => { calls++; throw Error('Forbidden network call'); },
   });
-  t.after(() => {
-    Object.defineProperty(GoogleGenAI.prototype, 'interactions', descriptor);
-  });
-
-  const vpnOffState = disableVpnCompletely(createInitialMitekBridgeState()).state;
-  assert.equal(vpnOffState.doubleVpn.vpnDisabled, true);
-  assert.equal(vpnOffState.doubleVpn.tunnelActive, false);
-
-  const chatRes = await processBridgeChatTurn(vpnOffState, 'Opowiedz jak działają czarne dziury', {
-    apiKey: 'inert-vpn-off-test-key',
-    channel: 'linux_shadow_si_vm',
-  });
-  assert.equal(callCount, 1);
-  assert.match(chatRes.replyMessage.content, /gwiazd/);
-  assert.doesNotMatch(chatRes.replyMessage.content, /W trybie lokalnym|W trybie offline/i);
-
-  const subRes = await executeMitek1SubagentCommand(vpnOffState, 'Co ciekawego wydarzyło się w astronomii?', {
-    apiKey: 'inert-vpn-off-test-key',
-    channel: 'aistudio_api',
-  });
-  assert.equal(callCount, 2);
-  assert.equal(subRes.ok, true);
-  assert.match(subRes.reply, /gwiazd|Mateusz/);
-
-  // Air-Gap must still block neural external calls even if vpnDisabled was true
-  const airGapped = setBridgeAirGap(vpnOffState, true).state;
-  await processBridgeChatTurn(airGapped, 'Opowiedz jak działają czarne dziury', {
-    apiKey: 'inert-vpn-off-test-key',
-    channel: 'linux_shadow_si_vm',
-  });
-  assert.equal(callCount, 2);
+  t.after(() => { Object.defineProperty(GoogleGenAI.prototype, 'interactions', descriptor); });
+  const apiKey = 'inert-offline-test-key';
+  for (const state of [disableVpnCompletely(connectedBridgeFixture()).state,
+      setBridgeAirGap(connectedBridgeFixture(), true).state, createInitialMitekBridgeState()]) {
+    const chat = await processBridgeChatTurn(state, 'Opowiedz jak działają czarne dziury', {
+      apiKey, channel: 'linux_shadow_si_vm',
+    });
+    assert.ok(chat.replyMessage.content);
+    await executeMitek1SubagentCommand(state, 'Co ciekawego wydarzyło się w astronomii?', {
+      apiKey, channel: 'aistudio_api',
+    });
+    assert.equal(calls, 0);
+  }
 });
 
 test('Swobodna rozmowa routes external-topic reports (e.g. Strefa 51) and arbitrary prompts to live Anastazja_Os neural core without deterministic hijacking', async (t) => {
   const { GoogleGenAI } = await import('@google/genai');
-  const { disableVpnCompletely } = await import('./doubleVpnGuard.ts');
+  const { connectedBridgeFixture } = await import('./testFixtures.ts');
   const { activateAnastazjaMaxAdminAndAutonomy } = await import('./mitekShadowOsEngine.ts');
 
   const descriptor = Object.getOwnPropertyDescriptor(GoogleGenAI.prototype, 'interactions')!;
@@ -319,7 +296,7 @@ test('Swobodna rozmowa routes external-topic reports (e.g. Strefa 51) and arbitr
     Object.defineProperty(GoogleGenAI.prototype, 'interactions', descriptor);
   });
 
-  const base = disableVpnCompletely(createInitialMitekBridgeState('2026-12-17T15:20:00.000Z')).state;
+  const base = connectedBridgeFixture('2026-12-17T15:20:00.000Z');
   const anastazjaState = activateAnastazjaMaxAdminAndAutonomy(base, {
     nowIso: '2026-12-17T15:21:00.000Z',
     source: 'subagent',
