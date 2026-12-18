@@ -340,7 +340,10 @@ export const AnastazjaChatPanel: React.FC<AnastazjaChatPanelProps> = ({
           className={`rounded-md border px-4 py-3 text-sm ${cardClass}`}
         >
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-            <div className="flex flex-wrap items-baseline gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span aria-hidden="true" className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${isOperator ? 'border-fuchsia-700/60 bg-fuchsia-950/60 text-fuchsia-200' : 'border-violet-600/60 bg-violet-950/70 text-violet-200'}`}>
+                {isOperator ? (Array.from(msg.senderName.trim())[0]?.toLocaleUpperCase('pl-PL') || 'M') : 'A'}
+              </span>
               <span className={`font-semibold ${senderColor}`}>{displaySender}</span>
               {!isOperator && (
                 <span className="font-mono text-[11px] text-slate-400">
