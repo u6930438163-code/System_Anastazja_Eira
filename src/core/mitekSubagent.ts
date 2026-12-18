@@ -16,6 +16,10 @@ import {
 } from './mitekBridgeEngine.ts';
 import { runA100ChannelTurn } from './a100Engine.ts';
 import {
+  buildFleetSshMcpConfContent,
+  executeDeterministicSolarDefenseCommand,
+  FLEET_SSH_MCP_CONF_PATH,
+  FLEET_SSH_MCP_MISSION_RE,
   isSolarDefenseCommand,
   normalizeSolarDefensePlan,
   runSolarDefensePatrolCycle,
@@ -32,8 +36,13 @@ import {
   ANASTAZJA_OS_MIGRATION_RE,
   ANASTAZJA_OS_NAME,
   buildAnastazjaWelcomeMessage,
+  buildEiraChannelConfContent,
+  buildEiraMemoryConfContent,
+  buildEiraWelcomeMessage,
   decommissionMitekAndVmToAnastazjaOs,
   deployAnastazjaHyperKernel,
+  EIRA_CHANNEL_CONF_PATH,
+  EIRA_MEMORY_CONF_PATH,
   enforceAnastazjaOperationalReality,
   executeDeterministicShadowOsCommand,
   isAnastazjaOsState,
@@ -96,14 +105,28 @@ export function syncSubagentState(
         : defaultHost;
 
   let seededMessages: typeof state.chatMessages;
+  let eiraChannelActive = false;
   if (anastazjaMode) {
     const LEGACY_WELCOME_IDS = new Set(['msg-init-mitek1', 'msg-init-linux-vm', 'msg-init-all', 'msg-init-all-vm']);
     const existingMsgs = (Array.isArray(state.chatMessages) ? state.chatMessages : [])
       .filter((m) => !LEGACY_WELCOME_IDS.has(m.id) && m.channel !== 'mitek_1' && m.participantId !== 'mitek_1')
-      .map((m) => (m.channel === 'linux_shadow_si_vm' ? m : { ...m, channel: 'linux_shadow_si_vm' as const }));
-    seededMessages = (
-      existingMsgs.length > 0 ? existingMsgs : [buildAnastazjaWelcomeMessage(nowIso)]
-    ).slice(-120);
+      .map((m) =>
+        m.channel === 'linux_shadow_si_vm' || m.channel === 'eira'
+          ? m
+          : { ...m, channel: 'linux_shadow_si_vm' as const },
+      );
+    eiraChannelActive =
+      state.activeChatChannel === 'eira' ||
+      existingMsgs.some((m) => m.channel === 'eira' || /eira|synthetic_entity_eira_v1/i.test(m.content)) ||
+      Boolean(state.vmOs?.filesystem?.some((f) => f.path === EIRA_CHANNEL_CONF_PATH));
+    const hasMainMsg = existingMsgs.some((m) => m.channel === 'linux_shadow_si_vm');
+    const hasEiraMsg = existingMsgs.some((m) => m.channel === 'eira');
+    const withWelcomes = [
+      ...existingMsgs,
+      ...(hasMainMsg ? [] : [buildAnastazjaWelcomeMessage(nowIso)]),
+      ...(eiraChannelActive && !hasEiraMsg ? [buildEiraWelcomeMessage(nowIso)] : []),
+    ];
+    seededMessages = withWelcomes.slice(-120);
   } else {
     const defaultWelcomes = buildDefaultChannelWelcomeMessages(nowIso);
     const upgradedMessages = (Array.isArray(state.chatMessages) ? state.chatMessages : []).map((m) => {
@@ -136,7 +159,11 @@ export function syncSubagentState(
   return {
     ...state,
     ...(normalizedDrive ? { ebonHawkDrive: normalizedDrive } : {}),
-    activeChatChannel: anastazjaMode ? 'linux_shadow_si_vm' : state.activeChatChannel ?? 'all',
+    activeChatChannel: anastazjaMode
+      ? state.activeChatChannel === 'eira'
+        ? 'eira'
+        : 'linux_shadow_si_vm'
+      : state.activeChatChannel ?? 'all',
     chatEngineMode: state.chatEngineMode ?? 'builtin',
     chatMessages: seededMessages,
     subagent: {
@@ -219,9 +246,46 @@ export function syncSubagentState(
       lastCommandReply: base.lastCommandReply ?? null,
       recentCommands: Array.isArray(base.recentCommands) ? base.recentCommands.slice(0, 25) : [],
     },
-    solarDefense: normalizeSolarDefensePlan(state.solarDefense, nowIso),
+    solarDefense: normalizeSolarDefensePlan(state.solarDefense, nowIso, {
+      airGapActive: Boolean(state.localLockdown?.active),
+    }),
     earthUplink: anastazjaMode || state.earthUplink ? normalizeEarthUplinkState(state.earthUplink, nowIso) : state.earthUplink,
-    vmOs: normalizeShadowVmOsState(state.vmOs, nowIso),
+    vmOs: (() => {
+      const normalizedVmOs = normalizeShadowVmOsState(state.vmOs, nowIso);
+      if (!normalizedVmOs || !anastazjaMode) return normalizedVmOs;
+      const normalizedPlan = normalizeSolarDefensePlan(state.solarDefense, nowIso, {
+        airGapActive: Boolean(state.localLockdown?.active),
+      });
+      const content = buildFleetSshMcpConfContent(normalizedPlan);
+      let fs = Array.isArray(normalizedVmOs.filesystem) ? [...normalizedVmOs.filesystem] : [];
+      const upsertFile = (filePath: string, fileContent: string, permissions = '-rw-r-----') => {
+        const bytes = new TextEncoder().encode(fileContent).length;
+        const idx = fs.findIndex((f) => f.path === filePath);
+        const entry = {
+          path: filePath,
+          kind: 'file' as const,
+          permissions,
+          owner: 'anastazja_ai',
+          sizeBytes: bytes,
+          content: fileContent,
+          updatedAt: nowIso,
+        };
+        if (idx >= 0) {
+          fs[idx] = { ...fs[idx], ...entry };
+        } else {
+          fs.push(entry);
+        }
+      };
+      upsertFile(FLEET_SSH_MCP_CONF_PATH, content, '-rw-r-----');
+      if (eiraChannelActive) {
+        upsertFile(EIRA_CHANNEL_CONF_PATH, buildEiraChannelConfContent(nowIso), '-rw-r--r--');
+        upsertFile(EIRA_MEMORY_CONF_PATH, buildEiraMemoryConfContent(nowIso), '-rw-r-----');
+      }
+      return {
+        ...normalizedVmOs,
+        filesystem: fs,
+      };
+    })(),
   };
 }
 
@@ -867,6 +931,38 @@ export async function executeMitek1SubagentCommand(
     }
   }
 
+  // 0d2. Priority mission: Full fleet ships, stations & outposts deployment + standard SSH & MCP mesh
+  if (FLEET_SSH_MCP_MISSION_RE.test(command)) {
+    const fleetRes = executeDeterministicSolarDefenseCommand(working, command, nowIso);
+    if (fleetRes.matched) {
+      working = syncSubagentState(fleetRes.state, nowIso);
+      const summary =
+        fleetRes.actions[0]?.summary ??
+        'Wdrożono wszystkie statki, stacje i placówki z automatycznym połączeniem SSH i MCP.';
+      working = recordSubagentExecution(working, {
+        channel: options.channel,
+        command,
+        status: 'ok',
+        summary,
+        reply: fleetRes.replyText,
+        durationMs: Date.now() - startedAt,
+        nowIso,
+        appendMissionLogEntry: false,
+      });
+      options.onNetworkStateChange?.(working);
+      return {
+        ok: true,
+        subagentId: working.subagent.subagentId,
+        vesselName: working.subagent.vesselName,
+        vmSubagentName: ANASTAZJA_SUBAGENT_NAME,
+        channel: options.channel,
+        reply: fleetRes.replyText,
+        actions: fleetRes.actions,
+        state: working,
+      };
+    }
+  }
+
   const isCompoundMission = splitCompoundOperationalClauses(command).length > 1;
 
   // Scoped autonomous mission mode toggle (skip when compound mission or command targets Solar Defense or chat channels)
@@ -931,6 +1027,7 @@ export async function executeMitek1SubagentCommand(
     /(?:mostek|tryb\w*\s+kwant|moc\s*\d|mhz|częstotliw|czestotliw|air-?gap|double\s*vpn|solar|system\w*\s+operacyjn|proces\s+|alokac|zasob|\bgpu\b|vram|vcpu|nvidia-smi|grafik|rozdzielcz|1920|1080|full\s*hd|\d+\s*hz|\d+\s*fps|xrandr|ekran)/i.test(lower);
   const mentionsAnastazjaSubagent =
     !isShadowOsCommand(command) &&
+    !isSolarDefenseCommand(command) &&
     /anastazj[aęiy]?_?os/i.test(lower) &&
     /(?:subagent\w*|połącz|polacz|podłącz|podlacz|aktywuj|uruchom|connect|przetwarzani\w*|polece\w*|ai\s*studio|status|stan)/i.test(lower);
   const mentionsVmOrSubagent = /(?:anastazj[aęiy]?_?os|linux_shadow_si_vm|maszyn\w*\s+wirtualn\w*|subagent\w*)/i.test(lower);
@@ -938,6 +1035,7 @@ export async function executeMitek1SubagentCommand(
     mentionsVmOrSubagent &&
     !isBridgeSpecificParam &&
     !isShadowOsCommand(command) &&
+    !isSolarDefenseCommand(command) &&
     /(?:połącz|polacz|podłącz|podlacz|aktywuj|uruchom|connect)/i.test(lower);
   const isVmStatusIntent =
     /(?:^(?:status|stan|raport|diagnostyk\w*|sprawdź|sprawdz)\s+(?:subagent\w*|anastazj\w*|linux_shadow_si_vm|maszyn\w*\s+wirtualn\w*|ai\s*studio)|(?:status|stan|diagnostyk\w*)\s+(?:subagent\w*|vm)\s+(?:anastazj\w*|mitek_1|linux_shadow_si_vm|w\s+ai\s*studio)|^(?:subagent|anastazja_os|linux_shadow_si_vm)(?:\s+status)?$)/i.test(

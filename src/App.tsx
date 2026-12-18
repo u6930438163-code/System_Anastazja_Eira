@@ -17,7 +17,7 @@ const NAV_TABS: { id: NavTab; label: string }[] = [
   { id: 'os', label: 'Anastazja_Os' },
   { id: 'chat', label: 'Czat' },
   { id: 'earth', label: 'Ziemia' },
-  { id: 'solar', label: 'Obrona Solar' },
+  { id: 'solar', label: 'Flota · Stacje · Solar' },
   { id: 'vpn', label: 'Sieć i Bezpieczeństwo' },
   { id: 'logs', label: 'Dziennik Systemowy' },
   { id: 'hyperstream', label: 'Transmisje Ebon_Hawk' },
@@ -39,6 +39,7 @@ export default function App({ onLogout }: { onLogout: () => void }) {
     configureEbonHawkVpn,
     setAirGap,
     sendChatMessage,
+    updateChatConfig,
     clearChat,
     togglePinChatMessage,
     runAiAccountAction,
@@ -52,6 +53,7 @@ export default function App({ onLogout }: { onLogout: () => void }) {
     runEvolutionAction,
     configureSolarDefense,
     addSolarUnits,
+    syncSolarSshMcp,
     updateSolarUnitStatus,
     transferSolarUnit,
     recallSolarUnit,
@@ -112,6 +114,12 @@ export default function App({ onLogout }: { onLogout: () => void }) {
   const earthCoverage = state.earthUplink?.globalCoveragePct ?? 100;
   const evolutionActive = state.vmOs?.evolution?.enabled === true;
   const evolutionGen = state.vmOs?.evolution?.generation ?? 0;
+  const fleetUnits = state.solarDefense.units;
+  const shipsCount = fleetUnits.filter((u) => !u.category || u.category === 'ship').length;
+  const stationsCount = fleetUnits.filter((u) => u.category === 'station').length;
+  const outpostsCount = fleetUnits.filter((u) => u.category === 'outpost').length;
+  const sshConnectedCount = fleetUnits.filter((u) => u.ssh?.status === 'connected').length;
+  const mcpConnectedCount = fleetUnits.filter((u) => u.mcp?.status === 'connected').length;
 
   return (
     <div className="m1-hyperspace-canvas flex min-h-dvh min-w-0 flex-col overflow-x-clip bg-[#07050f] text-slate-100">
@@ -200,6 +208,10 @@ export default function App({ onLogout }: { onLogout: () => void }) {
             </>
           )}
           <span aria-hidden="true">·</span>
+          <span>
+            Flota: {shipsCount} statków · {stationsCount} stacji · {outpostsCount} placówek (SSH {sshConnectedCount}/{fleetUnits.length} · MCP {mcpConnectedCount}/{fleetUnits.length})
+          </span>
+          <span aria-hidden="true">·</span>
           <span>Subagent: {subagentConnected ? 'PODŁĄCZONY' : state.localLockdown.active ? 'AIR-GAP' : 'WYMAGA POŁĄCZENIA'} ({hostLabel})</span>
           <span aria-hidden="true">·</span>
           <span>Sieć: {netStateLabel}</span>
@@ -264,6 +276,7 @@ export default function App({ onLogout }: { onLogout: () => void }) {
           <div className="min-w-0">
             <AnastazjaChatPanel
               messages={state.chatMessages}
+              activeChannel={state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'}
               vmOs={state.vmOs}
               subagent={state.subagent}
               earthUplink={state.earthUplink}
@@ -273,7 +286,18 @@ export default function App({ onLogout }: { onLogout: () => void }) {
               onDisableAirGap={() => {
                 void setAirGap(false);
               }}
-              onSend={(text, chatMode, files) => sendChatMessage(text, 'linux_shadow_si_vm', 'builtin', chatMode, files)}
+              onSelectChannel={(channel) => {
+                void updateChatConfig({ channel });
+              }}
+              onSend={(text, chatMode, files, channel) =>
+                sendChatMessage(
+                  text,
+                  channel ?? (state.activeChatChannel === 'eira' ? 'eira' : 'linux_shadow_si_vm'),
+                  'builtin',
+                  chatMode,
+                  files,
+                )
+              }
               onClear={() => {
                 void clearChat();
               }}
@@ -306,8 +330,11 @@ export default function App({ onLogout }: { onLogout: () => void }) {
               onConfigurePlan={(patch) => {
                 void configureSolarDefense(patch);
               }}
-              onAddUnits={(count) => {
-                void addSolarUnits(count);
+              onAddUnits={(count, options) => {
+                void addSolarUnits(count, options);
+              }}
+              onSyncSshMcp={() => {
+                void syncSolarSshMcp();
               }}
               onUpdateUnitStatus={(unitId, status) => {
                 void updateSolarUnitStatus(unitId, status);

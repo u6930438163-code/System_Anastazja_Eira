@@ -84,8 +84,8 @@ export interface BridgeActionRecord {
   summary: string;
 }
 
-export type ChatChannelId = 'mitek_1' | 'linux_shadow_si_vm' | 'all';
-export type ChatParticipantId = 'operator' | 'mitek_1' | 'linux_shadow_si_vm' | 'system';
+export type ChatChannelId = 'mitek_1' | 'linux_shadow_si_vm' | 'all' | 'eira';
+export type ChatParticipantId = 'operator' | 'mitek_1' | 'linux_shadow_si_vm' | 'eira' | 'system';
 export type ChatEngineMode = 'builtin' | 'hybrid_gemini';
 export type ChatInteractionMode = 'free' | 'subagent' | 'sphere' | 'account' | 'earth';
 
@@ -208,11 +208,18 @@ export interface MitekSubagentState {
   recentCommands: MitekSubagentCommandRecord[];
 }
 
+export type SolarUnitCategory = 'ship' | 'station' | 'outpost';
+
 export type SolarUnitRole =
   | 'stealth_patrol'
   | 'outer_interceptor'
   | 'quarantine_picket'
-  | 'sensor_relay';
+  | 'sensor_relay'
+  | 'flagship_hyperdrive'
+  | 'orbital_station'
+  | 'command_hub'
+  | 'deep_space_outpost'
+  | 'relay_outpost';
 
 export type SolarUnitStatus =
   | 'patrolling'
@@ -221,9 +228,39 @@ export type SolarUnitStatus =
   | 'maintenance'
   | 'transferred';
 
+export type UnitLinkStatus = 'connected' | 'reconnecting' | 'isolated';
+
+export interface UnitSshConnection {
+  enabled: boolean;
+  status: UnitLinkStatus;
+  host: string;
+  port: number;
+  user: string;
+  authMethod: 'ed25519-cert';
+  cipher: 'chacha20-poly1305@openssh.com';
+  tunnelRoute: string;
+  latencyMs: number;
+  connectedAt: string;
+  lastHeartbeatAt: string;
+}
+
+export interface UnitMcpConnection {
+  enabled: boolean;
+  status: UnitLinkStatus;
+  serverName: string;
+  transport: 'ssh-stdio' | 'binary-hyperspace-0d';
+  endpoint: string;
+  protocolVersion: string;
+  tools: string[];
+  connectedAt: string;
+  lastSyncAt: string;
+}
+
 export interface SolarDefenseUnit {
   id: string;
   callsign: string;
+  category?: SolarUnitCategory;
+  unitClass?: string;
   role: SolarUnitRole;
   sector: string;
   orbitAu: number;
@@ -237,6 +274,8 @@ export interface SolarDefenseUnit {
   assignedTo?: string | null;
   transferredAt?: string | null;
   transferAuthorizedBy?: string | null;
+  ssh?: UnitSshConnection;
+  mcp?: UnitMcpConnection;
 }
 
 export interface SolarDefenseIncident {
@@ -255,6 +294,7 @@ export interface SolarDefensePlanState {
   active: boolean;
   earthStealthMode: boolean;
   offWorldArrivalLockdown: boolean;
+  autoProvisionSshMcp?: boolean;
   patrolCadenceSec: number;
   totalPatrolSweeps: number;
   blockedOffWorldArrivals: number;
@@ -262,6 +302,9 @@ export interface SolarDefensePlanState {
   activatedAt: string | null;
   lastPatrolAt: string | null;
   lastPatrolSummary: string | null;
+  lastMeshSyncAt?: string | null;
+  sshConnectedCount?: number;
+  mcpConnectedCount?: number;
   units: SolarDefenseUnit[];
   recentIncidents: SolarDefenseIncident[];
 }

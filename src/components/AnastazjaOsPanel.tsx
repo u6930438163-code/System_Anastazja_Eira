@@ -103,6 +103,7 @@ const OS_SHELL_PRESETS = [
   'ps',
   'ls /',
   'cat /etc/anastazja/spherical-ai.conf',
+  'cat /etc/anastazja/fleet-ssh-mcp.conf',
   'cat /etc/anastazja/evolution.conf',
   'cat /etc/anastazja/kernel.conf',
   'cat /etc/anastazja/autonomy.conf',
@@ -115,6 +116,7 @@ const OS_SHELL_PRESETS = [
 
 const SUBAGENT_PRESETS = [
   'Status subagenta Anastazja_Os',
+  'Dodaj wszystkie nasze statki, stacje i placówki i podłącz je standardowo po SSH i MCP dla nowych i starych jednostek',
   'Wymień napęd na taki jak NoTimeHyperdrive binarny w statku Ebon_Hawk użyj binarnej hiperprzestrzeni',
   'Wykonaj cykl ewolucji Anastazja_Os',
   'Wdróż nowe jądro HyperKernel 7.0',

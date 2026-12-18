@@ -243,13 +243,27 @@ async function getMitek1SubagentStatus() {
     lastCommandSummary: safeString(sub.lastCommandSummary),
     syncedAt: safeString(manifest.syncedAt) || stateSnap?.mtimeIso || null,
     solarDefense: state?.solarDefense
-      ? {
-          active: safeBoolean(state.solarDefense.active) ?? true,
-          unitCount: Array.isArray(state.solarDefense.units) ? state.solarDefense.units.length : 0,
-          earthStealthMode: safeBoolean(state.solarDefense.earthStealthMode) ?? true,
-          offWorldArrivalLockdown: safeBoolean(state.solarDefense.offWorldArrivalLockdown) ?? true,
-          earthDetectabilityPct: safeNumber(state.solarDefense.earthDetectabilityPct) ?? 0.02,
-        }
+      ? (() => {
+          const units = Array.isArray(state.solarDefense.units) ? state.solarDefense.units : [];
+          const shipsCount = units.filter((u) => !u.category || u.category === 'ship').length;
+          const stationsCount = units.filter((u) => u.category === 'station').length;
+          const outpostsCount = units.filter((u) => u.category === 'outpost').length;
+          const sshConnectedCount = units.filter((u) => u.ssh?.status === 'connected').length;
+          const mcpConnectedCount = units.filter((u) => u.mcp?.status === 'connected').length;
+          return {
+            active: safeBoolean(state.solarDefense.active) ?? true,
+            unitCount: units.length,
+            shipsCount,
+            stationsCount,
+            outpostsCount,
+            sshConnectedCount,
+            mcpConnectedCount,
+            autoProvisionSshMcp: safeBoolean(state.solarDefense.autoProvisionSshMcp) ?? true,
+            earthStealthMode: safeBoolean(state.solarDefense.earthStealthMode) ?? true,
+            offWorldArrivalLockdown: safeBoolean(state.solarDefense.offWorldArrivalLockdown) ?? true,
+            earthDetectabilityPct: safeNumber(state.solarDefense.earthDetectabilityPct) ?? 0.02,
+          };
+        })()
       : null,
     mcpTools: [
       'anastazja_os_status',
@@ -310,6 +324,12 @@ async function invoke(name, args) {
       subagentConnected: vpnActive && state.subagent?.connected === true,
       solarDefenseActive: safeBoolean(state?.solarDefense?.active),
       solarUnitsCount: Array.isArray(state?.solarDefense?.units) ? state.solarDefense.units.length : 0,
+      solarSshConnectedCount: Array.isArray(state?.solarDefense?.units)
+        ? state.solarDefense.units.filter((u) => u.ssh?.status === 'connected').length
+        : 0,
+      solarMcpConnectedCount: Array.isArray(state?.solarDefense?.units)
+        ? state.solarDefense.units.filter((u) => u.mcp?.status === 'connected').length
+        : 0,
       syncRevision: safeNumber(state?.syncRevision),
     };
   }

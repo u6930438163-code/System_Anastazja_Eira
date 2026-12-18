@@ -25,6 +25,7 @@ import type {
   ShadowVmGpuMode,
   ShadowVmSchedulerPolicy,
   ShadowVmVsyncMode,
+  SolarUnitCategory,
   WsServerMessage,
 } from '../types/mitekBridge';
 import { mergePendingOptimisticMessages } from '../core/chatStateReconciler';
@@ -633,6 +634,7 @@ export function useAnastazjaBridge() {
       active?: boolean;
       earthStealthMode?: boolean;
       offWorldArrivalLockdown?: boolean;
+      autoProvisionSshMcp?: boolean;
       patrolCadenceSec?: number;
       targetTotalUnits?: number;
     }) => postAction('solar-plan', '/api/solar-defense/plan', patch),
@@ -640,7 +642,22 @@ export function useAnastazjaBridge() {
   );
 
   const addSolarUnits = useCallback(
-    (count = 1) => postAction('solar-add', '/api/solar-defense/units/add', { count }),
+    (
+      count = 1,
+      options?: { category?: SolarUnitCategory; callsign?: string; sector?: string; orbitAu?: number },
+    ) =>
+      postAction('solar-add', '/api/solar-defense/units/add', {
+        count,
+        ...(options?.category ? { category: options.category } : {}),
+        ...(options?.callsign ? { callsign: options.callsign } : {}),
+        ...(options?.sector ? { sector: options.sector } : {}),
+        ...(typeof options?.orbitAu === 'number' ? { orbitAu: options.orbitAu } : {}),
+      }),
+    [postAction]
+  );
+
+  const syncSolarSshMcp = useCallback(
+    () => postAction('solar-sync-mesh', '/api/solar-defense/sync-ssh-mcp', {}),
     [postAction]
   );
 
@@ -832,6 +849,7 @@ export function useAnastazjaBridge() {
     runEvolutionAction,
     configureSolarDefense,
     addSolarUnits,
+    syncSolarSshMcp,
     updateSolarUnitStatus,
     transferSolarUnit,
     recallSolarUnit,

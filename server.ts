@@ -87,6 +87,7 @@ import {
   runSolarDefensePatrolCycle,
   setSolarUnitStatus,
   simulateOffWorldPerimeterIntercept,
+  syncFleetInfrastructureSshMcp,
   transferSolarDefenseUnit,
 } from './src/core/solarDefenseEngine.ts';
 import {
@@ -98,6 +99,7 @@ import type {
   ChatEngineMode,
   MitekBridgeState,
   SecurityAuditSnapshot,
+  SolarUnitCategory,
   SolarUnitStatus,
   WsClientMessage,
   WsServerMessage,
@@ -232,6 +234,7 @@ function loadInitialBridgeState(): MitekBridgeState {
     activeChatChannel:
       parsed.activeChatChannel === 'mitek_1' ||
       parsed.activeChatChannel === 'linux_shadow_si_vm' ||
+      parsed.activeChatChannel === 'eira' ||
       parsed.activeChatChannel === 'all'
         ? parsed.activeChatChannel
         : fallback.activeChatChannel,
@@ -1449,6 +1452,9 @@ async function startServer(): Promise<void> {
         ...(typeof body.offWorldArrivalLockdown === 'boolean'
           ? { offWorldArrivalLockdown: body.offWorldArrivalLockdown }
           : {}),
+        ...(typeof body.autoProvisionSshMcp === 'boolean'
+          ? { autoProvisionSshMcp: body.autoProvisionSshMcp }
+          : {}),
         ...(typeof body.patrolCadenceSec === 'number' ? { patrolCadenceSec: body.patrolCadenceSec } : {}),
         ...(typeof body.targetTotalUnits === 'number' ? { targetTotalUnits: body.targetTotalUnits } : {}),
       },
@@ -1471,15 +1477,54 @@ async function startServer(): Promise<void> {
     }
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : {};
     const count = typeof body.count === 'number' && Number.isFinite(body.count) ? body.count : 1;
-    const next = addSolarDefenseUnits(bridgeState, count, { source: 'ui' });
+    const rawCat = typeof body.category === 'string' ? body.category.trim().toLowerCase() : 'ship';
+    const category: SolarUnitCategory =
+      rawCat === 'station' || rawCat === 'outpost' ? rawCat : 'ship';
+    const callsign =
+      typeof body.callsign === 'string' && body.callsign.trim()
+        ? body.callsign.trim().replace(/[^\p{L}\p{N}_ .-]/gu, '').slice(0, 48)
+        : undefined;
+    const sector =
+      typeof body.sector === 'string' && body.sector.trim()
+        ? body.sector.trim().slice(0, 80)
+        : undefined;
+    const orbitAu =
+      typeof body.orbitAu === 'number' && Number.isFinite(body.orbitAu) && body.orbitAu > 0 && body.orbitAu <= 120
+        ? body.orbitAu
+        : undefined;
+    const next = addSolarDefenseUnits(bridgeState, count, {
+      source: 'ui',
+      category,
+      callsign,
+      sector,
+      orbitAu,
+    });
     if (!next.ok) {
       res.status(400).json({ ok: false, error: next.error, state: bridgeState });
       return;
     }
-    bridgeState = next.state;
+    bridgeState = syncSubagentState(next.state);
     if (!persistNow(res)) return;
     broadcastWs({ type: 'bridge:state', state: bridgeState });
     res.json({ ok: true, added: next.added, summary: next.summary, state: bridgeState });
+  });
+
+  app.post('/api/solar-defense/sync-ssh-mcp', (req, res) => {
+    if (!isAuthorizedOperatorAdminRequest(req)) {
+      res.status(403).json({ ok: false, authRequired: true });
+      return;
+    }
+    const synced = syncFleetInfrastructureSshMcp(bridgeState, { source: 'subagent' });
+    bridgeState = syncSubagentState(synced.state);
+    if (!persistNow(res)) return;
+    broadcastWs({ type: 'bridge:state', state: bridgeState });
+    res.json({
+      ok: true,
+      addedCount: synced.addedCount,
+      counts: synced.counts,
+      summary: synced.summary,
+      state: bridgeState,
+    });
   });
 
   app.post('/api/solar-defense/units/status', (req, res) => {
@@ -1911,7 +1956,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const nextChannel =
-      body.channel === 'mitek_1' || body.channel === 'linux_shadow_si_vm' || body.channel === 'all'
+      body.channel === 'mitek_1' ||
+      body.channel === 'linux_shadow_si_vm' ||
+      body.channel === 'eira' ||
+      body.channel === 'all'
         ? (body.channel as ChatChannelId)
         : bridgeState.activeChatChannel ?? 'all';
     const nextEngineMode: ChatEngineMode = 'builtin';
@@ -2001,13 +2049,21 @@ async function startServer(): Promise<void> {
     }
     const anastazjaActiveNow = isAnastazjaOsState(bridgeState.vmOs);
     const reqChannel: ChatChannelId = anastazjaActiveNow
-      ? 'linux_shadow_si_vm'
+      ? req.body.channel === 'eira' || req.body.targetAi === 'eira'
+        ? 'eira'
+        : req.body.channel === 'linux_shadow_si_vm' || req.body.targetAi === 'linux_shadow_si_vm'
+          ? 'linux_shadow_si_vm'
+          : bridgeState.activeChatChannel === 'eira'
+            ? 'eira'
+            : 'linux_shadow_si_vm'
       : req.body.channel === 'mitek_1' ||
           req.body.channel === 'linux_shadow_si_vm' ||
+          req.body.channel === 'eira' ||
           req.body.channel === 'all'
         ? req.body.channel
         : req.body.targetAi === 'mitek_1' ||
             req.body.targetAi === 'linux_shadow_si_vm' ||
+            req.body.targetAi === 'eira' ||
             req.body.targetAi === 'all'
           ? req.body.targetAi
           : bridgeState.activeChatChannel ?? 'all';

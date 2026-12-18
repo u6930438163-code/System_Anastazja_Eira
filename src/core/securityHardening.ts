@@ -185,8 +185,8 @@ export function isOperatorChatPayload(input: unknown): boolean {
   const fields = new Set(['text', 'attachments', 'operatorName', 'runAsRoot', 'forceTools', 'tachyonMode', 'targetAi', 'model', 'channel', 'engineMode', 'chatMode']);
   return Object.keys(rec).every((key) => fields.has(key)) &&
     typeof rec.text === 'string' &&
-    (rec.targetAi === undefined || rec.targetAi === 'linux_shadow_si_vm' || rec.targetAi === 'mitek_1' || rec.targetAi === 'all') &&
-    (rec.channel === undefined || rec.channel === 'mitek_1' || rec.channel === 'linux_shadow_si_vm' || rec.channel === 'all') &&
+    (rec.targetAi === undefined || rec.targetAi === 'linux_shadow_si_vm' || rec.targetAi === 'mitek_1' || rec.targetAi === 'all' || rec.targetAi === 'eira') &&
+    (rec.channel === undefined || rec.channel === 'mitek_1' || rec.channel === 'linux_shadow_si_vm' || rec.channel === 'all' || rec.channel === 'eira') &&
     (rec.engineMode === undefined || rec.engineMode === 'builtin' || rec.engineMode === 'hybrid_gemini') &&
     (rec.chatMode === undefined || rec.chatMode === 'free' || rec.chatMode === 'subagent' || rec.chatMode === 'sphere' || rec.chatMode === 'account' || rec.chatMode === 'earth') &&
     ['operatorName', 'targetAi', 'model', 'channel', 'engineMode', 'chatMode'].every((key) => rec[key] === undefined || typeof rec[key] === 'string') &&

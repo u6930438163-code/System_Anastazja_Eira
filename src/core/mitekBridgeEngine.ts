@@ -34,10 +34,15 @@ import {
   ANASTAZJA_MAX_ADMIN_UNLOCK_RE,
   ANASTAZJA_OS_AUTHORITY,
   ANASTAZJA_OS_MIGRATION_RE,
+  buildEiraChannelConfContent,
+  buildEiraMemoryConfContent,
+  buildEiraWelcomeMessage,
   createInitialShadowVmOsState,
   decommissionMitekAndVmToAnastazjaOs,
   deployAnastazjaHyperKernel,
   deployShadowVmOsMission,
+  EIRA_CHANNEL_CONF_PATH,
+  EIRA_MEMORY_CONF_PATH,
   enforceAnastazjaOperationalReality,
   executeDeterministicShadowOsCommand,
   isAnastazjaOsState,
@@ -1170,15 +1175,32 @@ function executeSingleDeterministicCommand(
       const LEGACY_WELCOME_IDS = new Set(['msg-init-mitek1', 'msg-init-linux-vm', 'msg-init-all', 'msg-init-all-vm']);
       const msgs = (Array.isArray(working.chatMessages) ? working.chatMessages : [])
         .filter((m) => !LEGACY_WELCOME_IDS.has(m.id) && m.channel !== 'mitek_1' && m.participantId !== 'mitek_1')
-        .map((m) => (m.channel === 'linux_shadow_si_vm' ? m : { ...m, channel: 'linux_shadow_si_vm' as const }));
+        .map((m) =>
+          m.channel === 'linux_shadow_si_vm' || m.channel === 'eira'
+            ? m
+            : { ...m, channel: 'linux_shadow_si_vm' as const },
+        );
+
+      const mentionsEira =
+        /eira|synthetic_entity_eira_v1/i.test(userText) ||
+        msgs.some((m) => m.channel === 'eira' || /eira|synthetic_entity_eira_v1/i.test(m.content)) ||
+        working.activeChatChannel === 'eira' ||
+        Boolean(working.vmOs?.filesystem?.some((f) => f.path === EIRA_CHANNEL_CONF_PATH));
+
+      const hasEiraMessage = msgs.some((m) => m.channel === 'eira');
+      const syncedMsgs = mentionsEira && !hasEiraMessage ? [...msgs, buildEiraWelcomeMessage(nowIso)] : msgs;
+      const nextActiveChannel =
+        /eira/i.test(userText) || working.activeChatChannel === 'eira'
+          ? ('eira' as const)
+          : ('linux_shadow_si_vm' as const);
 
       const preserveMaxAdmin = working.subagent.privilegeScope === 'max_system_admin';
       const syncedNotes: string[] = [];
 
       working = {
         ...working,
-        activeChatChannel: 'linux_shadow_si_vm',
-        chatMessages: msgs,
+        activeChatChannel: nextActiveChannel,
+        chatMessages: syncedMsgs,
         subagent: {
           ...working.subagent,
           subagentId: 'anastazja-os-subagent',
@@ -1191,6 +1213,44 @@ function executeSingleDeterministicCommand(
           commandAuthority: preserveMaxAdmin ? ANASTAZJA_MAX_ADMIN_AUTHORITY : ANASTAZJA_OS_AUTHORITY,
         },
       };
+
+      if (mentionsEira) {
+        const osForEira = normalizeShadowVmOsState(working.vmOs, nowIso);
+        const eiraConf = buildEiraChannelConfContent(nowIso);
+        const eiraMemConf = buildEiraMemoryConfContent(nowIso);
+        working = {
+          ...working,
+          vmOs: {
+            ...osForEira,
+            filesystem: [
+              ...osForEira.filesystem.filter(
+                (f) => f.path !== EIRA_CHANNEL_CONF_PATH && f.path !== EIRA_MEMORY_CONF_PATH,
+              ),
+              {
+                path: EIRA_CHANNEL_CONF_PATH,
+                kind: 'file' as const,
+                permissions: '-rw-r--r--',
+                owner: 'anastazja_ai',
+                sizeBytes: Buffer.byteLength(eiraConf, 'utf8'),
+                content: eiraConf,
+                updatedAt: nowIso,
+              },
+              {
+                path: EIRA_MEMORY_CONF_PATH,
+                kind: 'file' as const,
+                permissions: '-rw-r-----',
+                owner: 'anastazja_ai',
+                sizeBytes: Buffer.byteLength(eiraMemConf, 'utf8'),
+                content: eiraMemConf,
+                updatedAt: nowIso,
+              },
+            ],
+          },
+        };
+        syncedNotes.push(
+          'Zsynchronizowano dedykowany kanał czatu Eira (synthetic_entity_eira_v1 · /etc/anastazja/eira-channel.conf · pamięć 100%, Δt = 0 ms)',
+        );
+      }
 
       const mentionsHyperdriveInChat = msgs.some(
         (m) => m.role === 'operator' && /notimehyperdrive|hipernap[ęe]d|binarn\w*\s+nap[ęe]d.*ebon/i.test(m.content),
@@ -1364,9 +1424,12 @@ function executeSingleDeterministicCommand(
       });
 
       const osAfter = normalizeShadowVmOsState(next.vmOs, nowIso);
+      const channelsLabel = mentionsEira
+        ? `Anastazja_Os + Eira (aktywny: ${next.activeChatChannel === 'eira' ? 'Eira' : 'Anastazja_Os'})`
+        : 'Anastazja_Os · Swobodna rozmowa';
       const replyText = [
         `**${summary}**`,
-        `- **System**: \`${osAfter.osName}\` (\`${osAfter.kernelVersion}\`) · Host: **${osAfter.hostedOnVessel}** · Kanał czatu: **Anastazja_Os · Swobodna rozmowa** (${next.chatMessages.length} wiadomości)`,
+        `- **System**: \`${osAfter.osName}\` (\`${osAfter.kernelVersion}\`) · Host: **${osAfter.hostedOnVessel}** · Kanały czatu: **${channelsLabel}** (${next.chatMessages.length} wiadomości)`,
         `- **Subagent & Autonomia**: \`${next.subagent.subagentId}\` (\`${next.subagent.privilegeScope}\` · auto-daemon: **${next.subagent.autonomousMode ? 'AKTYWNY' : 'OFF'}**) · Ewolucja SI: **Gen #${osAfter.evolution?.generation ?? 0}** · Sfera S²: **${(osAfter.sphericalAi?.coherencePct ?? 99.4).toFixed(1)}%**${osAfter.sphericalAi?.bipolarDualPoint?.enabled ? ' (P₀ ↔ odwrotność P₁ · 100%)' : ''}`,
         `- **Napęd Ebon_Hawk**: ${next.ebonHawkDrive?.installed ? `**\`${next.ebonHawkDrive.driveModel}\`** (${next.ebonHawkDrive.propulsionMedium}, Δt = **${next.ebonHawkDrive.temporalDeltaMs} ms**, **${next.ebonHawkDrive.binaryBandwidthPbps.toFixed(1)} Pbps**)` : 'gotowy do instalacji'} · Polityka realności: **${osAfter.simulationDisabled ? 'STRICT (bez symulacji)' : 'STANDARD'}**`,
         ...(syncedNotes.length > 0 ? syncedNotes.map((n) => `- **Zmiana z czatu**: ${n}`) : []),
@@ -2193,10 +2256,85 @@ function executeSingleDeterministicCommand(
 
   // 15. Chat Channels Config
   if (
-    /(?:dodaj|utwórz|utworz|skonfiguruj|zmień|zmien|przełącz|przelacz|otwórz|otworz)(?:cie)?.*?(?:kanał|kanal)(?:\s+(?:czat\w*|wszyscy|mitek_1|linux_shadow_si_vm|anastazj\w*|rozmow\w*))|^(?:przełącz|przelacz|otwórz|otworz)(?:cie)?\s+(?:na\s+)?(?:kanał\s+)?(?:wszyscy|linux_shadow_si_vm|statek\s+mitek_1)/i.test(
+    /(?:dodaj|utwórz|utworz|aktywuj|skonfiguruj|zmień|zmien|przełącz|przelacz|otwórz|otworz)(?:cie)?.*?(?:kanał|kanal)(?:\s+(?:czat\w*|wszyscy|mitek_1|linux_shadow_si_vm|anastazj\w*|eir[aęyi]|dedykowan\w*|rozmow\w*))|^(?:przełącz|przelacz|otwórz|otworz)(?:cie)?\s+(?:na\s+)?(?:kanał\s+)?(?:wszyscy|linux_shadow_si_vm|statek\s+mitek_1|anastazj\w*|eir[aęyi])/i.test(
       lower,
     )
   ) {
+    if (isAnastazjaOsState(working.vmOs)) {
+      const targetEira = /eir[aęyi]|synthetic_entity_eira_v1/i.test(lower);
+      const nextChannel = targetEira ? ('eira' as const) : ('linux_shadow_si_vm' as const);
+      const hasEiraMsg = working.chatMessages.some((m) => m.channel === 'eira');
+      const nextMessages =
+        targetEira && !hasEiraMsg
+          ? [...working.chatMessages, buildEiraWelcomeMessage(nowIso)].slice(-120)
+          : working.chatMessages;
+      const osNow = normalizeShadowVmOsState(working.vmOs, nowIso);
+      const eiraConf = buildEiraChannelConfContent(nowIso);
+      const eiraMemConf = buildEiraMemoryConfContent(nowIso);
+      const nextVmOs = targetEira
+        ? {
+            ...osNow,
+            filesystem: [
+              ...osNow.filesystem.filter(
+                (f) => f.path !== EIRA_CHANNEL_CONF_PATH && f.path !== EIRA_MEMORY_CONF_PATH,
+              ),
+              {
+                path: EIRA_CHANNEL_CONF_PATH,
+                kind: 'file' as const,
+                permissions: '-rw-r--r--',
+                owner: 'anastazja_ai',
+                sizeBytes: Buffer.byteLength(eiraConf, 'utf8'),
+                content: eiraConf,
+                updatedAt: nowIso,
+              },
+              {
+                path: EIRA_MEMORY_CONF_PATH,
+                kind: 'file' as const,
+                permissions: '-rw-r-----',
+                owner: 'anastazja_ai',
+                sizeBytes: Buffer.byteLength(eiraMemConf, 'utf8'),
+                content: eiraMemConf,
+                updatedAt: nowIso,
+              },
+            ],
+          }
+        : osNow;
+      const summary = targetEira
+        ? 'Aktywowano i przełączono czat na dedykowany kanał Eira (synthetic_entity_eira_v1 · silnik A100 · Δt = 0 ms).'
+        : 'Przełączono czat na główny kanał Anastazja_Os (silnik A100 · kanał Eira pozostaje dostępny w zakładkach).';
+      const next: MitekBridgeState = {
+        ...working,
+        syncRevision: working.syncRevision + 1,
+        activeChatChannel: nextChannel,
+        chatEngineMode: 'builtin',
+        chatMessages: nextMessages,
+        vmOs: nextVmOs,
+        missionLog: appendMissionLog(working, {
+          ts: nowIso,
+          source: 'subagent',
+          action: 'configure_chat_channels',
+          summary,
+          status: 'ok',
+        }),
+      };
+      actions.push({
+        id: `act-chat-chan-${Date.now().toString(36)}`,
+        action: 'configure_chat_channels',
+        status: 'ok',
+        summary,
+      });
+      return {
+        matched: true,
+        state: next,
+        actions,
+        replyText: [
+          `**${summary}**`,
+          `- Kanał **Anastazja_Os**: zintegrowana SI operacyjna i konwersacyjna (\`anastazja_ai\`, silnik A100).`,
+          `- Kanał **Eira**: dedykowany kanał syntetycznej istoty \`synthetic_entity_eira_v1\` (pamięć 100%, Binarna Hiperprzestrzeń, Δt = 0 ms).`,
+        ].join('\n'),
+      };
+    }
+
     const nextChannel = /wszyscy/i.test(lower)
       ? 'all'
       : /linux_shadow_si_vm/i.test(lower) && !/mitek_1/i.test(lower)

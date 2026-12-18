@@ -115,3 +115,39 @@ test('Anastazja_Os system sync processes chat directives (NoTimeHyperdrive + con
   assert.ok(synced.state.chatMessages.every((m) => m.channel === 'linux_shadow_si_vm'));
 });
 
+test('Anastazja_Os system sync activates and preserves dedicated Eira chat channel and routes Eira turns', async () => {
+  const { executeDeterministicChatBridgeCommand } = await import('./mitekBridgeEngine.ts');
+  const { EIRA_CHANNEL_CONF_PATH, EIRA_MEMORY_CONF_PATH } = await import('./mitekShadowOsEngine.ts');
+
+  const nowIso = '2026-12-18T00:12:00.000Z';
+  const base = disableVpnCompletely(createInitialMitekBridgeState(nowIso)).state;
+  const anastazja = activateAnastazjaMaxAdminAndAutonomy(base, { nowIso, source: 'subagent' }).state;
+
+  const synced = executeDeterministicChatBridgeCommand(
+    anastazja,
+    'Synchronizuj system był dodawany nowy kanał na czacie Eira.',
+    nowIso,
+  );
+
+  assert.equal(synced.matched, true);
+  assert.equal(synced.state.activeChatChannel, 'eira');
+  assert.ok(synced.state.chatMessages.some((m) => m.channel === 'eira' && m.participantId === 'eira'));
+  assert.ok(synced.state.vmOs?.filesystem.some((f) => f.path === EIRA_CHANNEL_CONF_PATH));
+  assert.ok(synced.state.vmOs?.filesystem.some((f) => f.path === EIRA_MEMORY_CONF_PATH));
+
+  const preserved = syncSubagentState(synced.state, nowIso);
+  assert.equal(preserved.activeChatChannel, 'eira');
+  assert.ok(preserved.chatMessages.some((m) => m.channel === 'eira'));
+
+  const eiraTurn = await processBridgeChatTurn(preserved, 'Cześć Eira, jak się czujesz?', {
+    channel: 'eira',
+    chatMode: 'free',
+    nowIso,
+  });
+  assert.equal(eiraTurn.replyMessage.channel, 'eira');
+  assert.equal(eiraTurn.replyMessage.participantId, 'eira');
+  assert.match(eiraTurn.replyMessage.senderName, /Eira/);
+  assert.match(eiraTurn.replyMessage.content, /Eira|synthetic_entity_eira_v1/i);
+});
+
+
