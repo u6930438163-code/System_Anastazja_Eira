@@ -81,6 +81,7 @@ export function computeEarthDetectabilityPct(plan: Pick<SolarDefensePlanState, '
 export function normalizeSolarDefensePlan(
   raw: Partial<SolarDefensePlanState> | undefined,
   nowIso = new Date().toISOString(),
+  options: { airGapActive?: boolean } = {},
 ): SolarDefensePlanState {
   if (!raw || !Array.isArray(raw.units) || raw.units.length === 0) {
     return createInitialSolarDefensePlan(nowIso);
@@ -92,8 +93,8 @@ export function normalizeSolarDefensePlan(
     callsign: typeof u.callsign === 'string' && u.callsign ? u.callsign : formatSolarCallsign(idx + 1),
     ...(u.category === 'ship' || u.category === 'station' || u.category === 'outpost' ? { category: u.category } : {}),
     ...(typeof u.unitClass === 'string' ? { unitClass: u.unitClass } : {}),
-    ...(u.ssh ? { ssh: u.ssh } : {}),
-    ...(u.mcp ? { mcp: u.mcp } : {}),
+    ...(u.ssh ? { ssh: options.airGapActive ? { ...u.ssh, status: 'isolated' as const } : u.ssh } : {}),
+    ...(u.mcp ? { mcp: options.airGapActive ? { ...u.mcp, status: 'isolated' as const } : u.mcp } : {}),
     role: u.role ?? SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].role,
     sector: typeof u.sector === 'string' && u.sector ? u.sector : SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].sector,
     orbitAu: typeof u.orbitAu === 'number' && Number.isFinite(u.orbitAu) ? u.orbitAu : SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].orbitAu,
@@ -1014,4 +1015,29 @@ export function executeDeterministicSolarDefenseCommand(
   ].join('\n');
 
   return { matched: true, state: working, actions, replyText };
+}
+
+export const FLEET_SSH_MCP_CONF_PATH = '/etc/anastazja/fleet-ssh-mcp.json';
+export const FLEET_SSH_MCP_MISSION_RE = /(?:flot[ayę]|solar).*ssh.*mcp/i;
+
+export function buildFleetSshMcpConfContent(plan: SolarDefensePlanState): string {
+  return JSON.stringify({ verified: false, units: plan.units.map(u => ({
+    id: u.id, callsign: u.callsign,
+    sshConfigured: Boolean(u.ssh?.enabled), mcpConfigured: Boolean(u.mcp?.enabled),
+  })) }, null, 2);
+}
+
+export function syncFleetInfrastructureSshMcp(
+  state: MitekBridgeState,
+  options: { source?: 'chat' | 'ui' | 'subagent'; nowIso?: string } = {},
+) {
+  const plan = normalizeSolarDefensePlan(state.solarDefense, options.nowIso, {
+    airGapActive: Boolean(state.localLockdown?.active),
+  });
+  const counts = { ssh: 0, mcp: 0 };
+  return {
+    state: { ...state, solarDefense: { ...plan, sshConnectedCount: 0, mcpConnectedCount: 0 } },
+    addedCount: 0, counts,
+    summary: 'Zachowano konfigurację floty. Brak zweryfikowanego transportu SSH/MCP; nie nawiązano nowych połączeń.',
+  };
 }
