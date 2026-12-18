@@ -120,6 +120,26 @@ const MessageMarkdown = React.memo(function MessageMarkdown({ content }: { conte
     remarkPlugins={[remarkGfm]}
     urlTransform={sanitizeMarkdownUrl}
     components={{
+      pre: ({ children }) => <div className="my-2 overflow-hidden rounded-md border border-violet-800/60 bg-[#07050f]">
+        <div className="flex items-center justify-between border-b border-violet-900/50 px-3 py-2 text-xs text-violet-300">
+          <span className="flex items-center gap-2"><Terminal size={14} /> Kod / terminal · podgląd</span>
+          <button type="button" className="rounded px-2 py-1 hover:bg-violet-900/50" onClick={e => {
+            const value = e.currentTarget.closest('div.my-2')?.querySelector('pre')?.textContent;
+            if (value) void navigator.clipboard.writeText(value).catch(() => {});
+          }}>Kopiuj</button>
+        </div>
+        <pre className="max-h-96 overflow-auto p-3 font-mono text-xs">{children}</pre>
+      </div>,
+      table: ({ children }) => <div className="my-2 overflow-x-auto rounded border border-violet-900/60"><table className="w-full border-collapse text-xs">{children}</table></div>,
+      th: ({ children }) => <th className="border border-violet-900/50 bg-violet-950/60 p-2 text-left">{children}</th>,
+      td: ({ children }) => <td className="border border-violet-900/50 p-2">{children}</td>,
+      code: ({ className, children }) => {
+        const value = String(children).trim();
+        if (className === 'language-progress' && /^\d{1,3}$/.test(value) && Number(value) <= 100) {
+          return <span className="block p-2"><span className="block text-xs text-violet-200">Postęp deklarowany przez nadawcę: {value}%</span><progress className="mt-2 h-2 w-full accent-violet-500" max={100} value={Number(value)} /></span>;
+        }
+        return <code className={className}>{children}</code>;
+      },
       img: ({ alt }) => <span>{alt}</span>,
       a: ({ href, children }) => {
         const safeHref = href ? sanitizeMarkdownUrl(href) : '';
