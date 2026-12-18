@@ -4,6 +4,7 @@ import type {
   SolarDefensePlanState,
   SolarDefenseUnit,
   SolarUnitRole,
+  SolarUnitCategory,
   SolarUnitStatus,
 } from '../types/mitekBridge';
 
@@ -15,7 +16,7 @@ interface SolarDefensePanelProps {
     earthStealthMode?: boolean;
     offWorldArrivalLockdown?: boolean;
   }) => void;
-  onAddUnits: (count: number) => void;
+  onAddUnits: (count: number, options?: { category?: SolarUnitCategory; callsign?: string; sector?: string; orbitAu?: number }) => void;
   onUpdateUnitStatus: (unitId: string, status: SolarUnitStatus) => void;
   onTransferUnit: (unitId: string, recipient: string) => void;
   onRecallUnit: (unitId: string) => void;
