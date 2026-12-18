@@ -90,6 +90,10 @@ export function normalizeSolarDefensePlan(
   const units: SolarDefenseUnit[] = raw.units.map((u, idx) => ({
     id: typeof u.id === 'string' && u.id ? u.id : `solar-${String(idx + 1).padStart(2, '0')}`,
     callsign: typeof u.callsign === 'string' && u.callsign ? u.callsign : formatSolarCallsign(idx + 1),
+    ...(u.category === 'ship' || u.category === 'station' || u.category === 'outpost' ? { category: u.category } : {}),
+    ...(typeof u.unitClass === 'string' ? { unitClass: u.unitClass } : {}),
+    ...(u.ssh ? { ssh: u.ssh } : {}),
+    ...(u.mcp ? { mcp: u.mcp } : {}),
     role: u.role ?? SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].role,
     sector: typeof u.sector === 'string' && u.sector ? u.sector : SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].sector,
     orbitAu: typeof u.orbitAu === 'number' && Number.isFinite(u.orbitAu) ? u.orbitAu : SECTOR_TEMPLATES[idx % SECTOR_TEMPLATES.length].orbitAu,
@@ -123,6 +127,8 @@ export function normalizeSolarDefensePlan(
     lastPatrolAt: typeof raw.lastPatrolAt === 'string' ? raw.lastPatrolAt : nowIso,
     lastPatrolSummary: typeof raw.lastPatrolSummary === 'string' ? raw.lastPatrolSummary : null,
     units,
+    autoProvisionSshMcp: raw.autoProvisionSshMcp === true,
+    lastMeshSyncAt: typeof raw.lastMeshSyncAt === 'string' ? raw.lastMeshSyncAt : null,
     recentIncidents: Array.isArray(raw.recentIncidents) ? raw.recentIncidents.slice(0, 40) : [],
   };
   return {
