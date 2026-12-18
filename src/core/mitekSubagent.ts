@@ -111,7 +111,7 @@ export function syncSubagentState(
     const existingMsgs = (Array.isArray(state.chatMessages) ? state.chatMessages : [])
       .filter((m) => !LEGACY_WELCOME_IDS.has(m.id) && m.channel !== 'mitek_1' && m.participantId !== 'mitek_1')
       .map((m) =>
-        m.channel === 'linux_shadow_si_vm' || m.channel === 'eira'
+        m.channel === 'linux_shadow_si_vm' || m.channel === 'eira' || m.channel === 'all'
           ? m
           : { ...m, channel: 'linux_shadow_si_vm' as const },
       );
@@ -160,8 +160,8 @@ export function syncSubagentState(
     ...state,
     ...(normalizedDrive ? { ebonHawkDrive: normalizedDrive } : {}),
     activeChatChannel: anastazjaMode
-      ? state.activeChatChannel === 'eira'
-        ? 'eira'
+      ? state.activeChatChannel === 'eira' || state.activeChatChannel === 'all'
+        ? state.activeChatChannel
         : 'linux_shadow_si_vm'
       : state.activeChatChannel ?? 'all',
     chatEngineMode: state.chatEngineMode ?? 'builtin',
