@@ -146,5 +146,20 @@ export function sanitizeServerChatHistory(
   maxMessages = 60
 ): BridgeChatMessage[] {
   if (!Array.isArray(messages)) return [];
-  return messages.slice(-maxMessages);
+  const seen = new Set<string>();
+  const valid: BridgeChatMessage[] = [];
+  for (const msg of messages) {
+    if (!msg || typeof msg.id !== 'string' || !msg.id || typeof msg.content !== 'string') continue;
+    if (msg.channel !== undefined && !['all', 'eira', 'linux_shadow_si_vm', 'mitek_1'].includes(msg.channel)) continue;
+    if (msg.participantId !== undefined) {
+      const expectedRole = msg.participantId === 'operator' ? 'operator' :
+        msg.participantId === 'system' ? 'system' :
+        ['eira', 'linux_shadow_si_vm', 'mitek_1'].includes(msg.participantId) ? 'subagent' : null;
+      if (expectedRole !== msg.role) continue;
+    } else if (!['operator', 'system', 'subagent'].includes(msg.role)) continue;
+    if (seen.has(msg.id)) continue;
+    seen.add(msg.id);
+    valid.push(msg);
+  }
+  return valid.slice(-maxMessages);
 }
