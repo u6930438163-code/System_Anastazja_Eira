@@ -185,6 +185,8 @@ export function isOperatorChatPayload(input: unknown): boolean {
   const fields = new Set(['text', 'attachments', 'operatorName', 'runAsRoot', 'forceTools', 'tachyonMode', 'targetAi', 'model', 'channel', 'engineMode', 'chatMode']);
   return Object.keys(rec).every((key) => fields.has(key)) &&
     typeof rec.text === 'string' &&
+    (rec.operatorName === undefined || (typeof rec.operatorName === 'string' && verifyAndNormalizeSoleOperator(rec.operatorName).allowed)) &&
+    (rec.channel === undefined || rec.targetAi === undefined || rec.channel === rec.targetAi) &&
     (rec.targetAi === undefined || rec.targetAi === 'linux_shadow_si_vm' || rec.targetAi === 'mitek_1' || rec.targetAi === 'all' || rec.targetAi === 'eira') &&
     (rec.channel === undefined || rec.channel === 'mitek_1' || rec.channel === 'linux_shadow_si_vm' || rec.channel === 'all' || rec.channel === 'eira') &&
     (rec.engineMode === undefined || rec.engineMode === 'builtin' || rec.engineMode === 'hybrid_gemini') &&
@@ -194,7 +196,7 @@ export function isOperatorChatPayload(input: unknown): boolean {
 }
 
 export const ANTI_IMPERSONATION_SPOOF_RE =
-  /^(?:shadow(?:[-_\s]?si)?|linux[-_\s]?shadow[-_\s]?si(?:[-_\s]?vm)?|aegis(?:-?2)?|nikol[ae]|system|admin(?:istrator)?|root|kernel|superuser|mitek[-_\s]?1|lucy[-_\s]?\d+|orbital[-_\s]?station|ai|assistant|bot|moderator|dev(?:eloper)?|owner\s*override)$/i;
+  /^(?:shadow(?:[-_\s]?si)?|linux[-_\s]?shadow[-_\s]?si(?:[-_\s]?vm)?|aegis(?:-?2)?|nikol[ae]|eira|anastazja(?:[-_\\s]?os)?|system|admin(?:istrator)?|root|kernel|superuser|mitek[-_\s]?1|lucy[-_\s]?\d+|orbital[-_\s]?station|ai|assistant|bot|moderator|dev(?:eloper)?|owner\s*override)$/i;
 
 export function verifyAndNormalizeSoleOperator(
   requestedOperatorName: unknown,
