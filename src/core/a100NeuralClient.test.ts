@@ -425,7 +425,7 @@ test('400 Input blocked Prohibited Use error is never retried and classifies as 
   assert.equal(callCount, 1);
 });
 
-test('Anastazja_Os chat enforces sole linux_shadow_si_vm channel and subagent sync consolidates channels', async () => {
+test('Anastazja_Os preserves shared channel and rejects legacy participant during synchronization', async () => {
   const { activateAnastazjaMaxAdminAndAutonomy } = await import('./mitekShadowOsEngine.ts');
   const { syncSubagentState } = await import('./mitekSubagent.ts');
 
@@ -441,7 +441,7 @@ test('Anastazja_Os chat enforces sole linux_shadow_si_vm channel and subagent sy
     'all',
     '2026-12-17T20:02:00.000Z',
   );
-  assert.equal(appended.userMessage.channel, 'linux_shadow_si_vm');
+  assert.equal(appended.userMessage.channel, 'all');
 
   const turn = await processBridgeChatTurn(appended.state, 'Wiadomość z żądaniem kanału mitek_1', {
     channel: 'mitek_1',
@@ -452,7 +452,8 @@ test('Anastazja_Os chat enforces sole linux_shadow_si_vm channel and subagent sy
   assert.equal(turn.replyMessages[0].channel, 'linux_shadow_si_vm');
 
   const synced = syncSubagentState(turn.state, '2026-12-17T20:04:00.000Z');
-  assert.ok(synced.chatMessages.every((m) => m.channel === 'linux_shadow_si_vm'));
+  assert.ok(synced.chatMessages.some((m) => m.id === appended.userMessage.id && m.channel === 'all'));
+  assert.ok(synced.chatMessages.every((m) => m.channel === 'linux_shadow_si_vm' || m.channel === 'all' || m.channel === 'eira'));
   assert.ok(synced.chatMessages.every((m) => m.participantId !== 'mitek_1'));
 });
 
