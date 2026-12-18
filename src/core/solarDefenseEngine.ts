@@ -6,6 +6,7 @@ import type {
   SolarDefensePlanState,
   SolarDefenseUnit,
   SolarUnitRole,
+  SolarUnitCategory,
   SolarUnitStatus,
 } from '../types/mitekBridge.ts';
 
@@ -175,16 +176,25 @@ function findNextUnitNumber(units: SolarDefenseUnit[]): number {
 export function addSolarDefenseUnits(
   state: MitekBridgeState,
   count = 1,
-  options: { source?: 'chat' | 'ui' | 'subagent'; nowIso?: string } = {},
+  options: { source?: 'chat' | 'ui' | 'subagent'; nowIso?: string; category?: SolarUnitCategory; callsign?: string; sector?: string; orbitAu?: number } = {},
 ): { ok: true; state: MitekBridgeState; added: SolarDefenseUnit[]; summary: string } | { ok: false; error: string } {
   const nowIso = options.nowIso ?? new Date().toISOString();
   const plan = normalizeSolarDefensePlan(state.solarDefense, nowIso);
   if (!Number.isSafeInteger(count) || count < 1 || count > BATCH_SIZE) return { ok: false, error: batchError };
   const actualCount = count;
   const nextNum = findNextUnitNumber(plan.units);
-  const added = Array.from({ length: actualCount }, (_, i) =>
-    buildSolarUnit(nextNum + i, nowIso, plan.earthStealthMode, plan.active),
-  );
+  const added = Array.from({ length: actualCount }, (_, i) => {
+    const unit = buildSolarUnit(nextNum + i, nowIso, plan.earthStealthMode, plan.active);
+    const category = options.category ?? 'ship';
+    return {
+      ...unit,
+      category,
+      role: category === 'station' ? 'orbital_station' as const : category === 'outpost' ? 'relay_outpost' as const : unit.role,
+      ...(options.callsign && actualCount === 1 ? { callsign: options.callsign } : {}),
+      ...(options.sector ? { sector: options.sector } : {}),
+      ...(typeof options.orbitAu === 'number' && Number.isFinite(options.orbitAu) && options.orbitAu > 0 ? { orbitAu: options.orbitAu } : {}),
+    };
+  });
   const units = [...plan.units, ...added];
   const updatedPlan: SolarDefensePlanState = {
     ...plan,
