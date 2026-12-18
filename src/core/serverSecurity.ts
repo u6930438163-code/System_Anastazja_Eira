@@ -157,6 +157,7 @@ export function sanitizeServerChatHistory(
         ['eira', 'linux_shadow_si_vm', 'mitek_1'].includes(msg.participantId) ? 'subagent' : null;
       if (expectedRole !== msg.role) continue;
     } else if (!['operator', 'system', 'subagent'].includes(msg.role)) continue;
+    if (msg.role === 'subagent' && msg.participantId && msg.channel && msg.channel !== 'all' && msg.channel !== msg.participantId) continue;
     if (seen.has(msg.id)) continue;
     seen.add(msg.id);
     valid.push(msg);
