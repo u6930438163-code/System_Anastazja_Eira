@@ -116,6 +116,37 @@ const ACCOUNT_FILE_TABS: { path: AccountFileKey; label: string }[] = [
   { path: '/home/anastazja_ai/sphere-context.json', label: 'sphere-context.json' },
 ];
 
+
+// Declarative, bounded widgets: no HTML injection, network requests or executable AI code.
+function ChatDataWidget({ kind, raw }: { kind: string; raw: string }) {
+  const [selected, setSelected] = useState('');
+  const [draft, setDraft] = useState('');
+  if (raw.length > 12000) return <code>Przekroczono rozmiar elementu.</code>;
+  let data: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error();
+    data = parsed as Record<string, unknown>;
+  } catch { return <code>{raw}</code>; }
+  const title = typeof data.title === 'string' ? data.title.slice(0, 160) : 'Dane nadawcy';
+  const items = Array.isArray(data.items) ? data.items.slice(0, 30).flatMap(item =>
+    item && typeof item.label === 'string' && (typeof item.value === 'string' || typeof item.value === 'number')
+      ? [{ label: item.label.slice(0, 120), value: String(item.value).slice(0, 500) }] : []) : [];
+  return <span className="block my-2 rounded border border-violet-800/60 bg-violet-950/20 p-3 whitespace-normal">
+    <span className="block font-semibold text-violet-200 mb-2">{title}</span>
+    {kind === 'loading' ? <span className="flex items-center gap-2"><RefreshCw size={14} className="animate-spin motion-reduce:animate-none" /> Stan deklarowany przez nadawcę</span> :
+      kind === 'chart' ? <span className="block space-y-2">{items.filter(i => Number.isFinite(Number(i.value)) && Number(i.value) >= 0).map((i, index, list) =>
+        <button type="button" key={index} onClick={() => setSelected(i.label + ': ' + i.value)} className="block w-full text-left">
+          <span className="flex justify-between gap-2"><span>{i.label}</span><span>{i.value}</span></span>
+          <meter className="w-full h-3" min={0} max={Math.max(1, ...list.map(x => Number(x.value)))} value={Number(i.value)} />
+        </button>)}</span> :
+      kind === 'form' ? <span className="block space-y-2"><label className="block">Wartość<input className="block w-full rounded border border-violet-800 bg-transparent p-2" maxLength={2000} value={draft} onChange={e => setDraft(e.target.value)} /></label>
+        <button type="button" className="rounded border border-violet-700 px-3 py-1" onClick={() => setSelected(draft)}>Zatwierdź lokalnie</button></span> :
+      <span className="block space-y-2">{items.map((i, index) => <span key={index} className="flex flex-wrap justify-between gap-2 border-b border-violet-900/50 pb-1"><span>{i.label}</span><strong>{i.value}</strong></span>)}</span>}
+    {selected && <span className="block mt-2 break-all text-violet-200" aria-live="polite">{selected}</span>}
+  </span>;
+}
+
 // Keep Markdown parsing independent of composer edits and sending indicators.
 const MessageMarkdown = React.memo(function MessageMarkdown({ content }: { content: string }) {
   return <ReactMarkdown
@@ -137,6 +168,8 @@ const MessageMarkdown = React.memo(function MessageMarkdown({ content }: { conte
       td: ({ children }) => <td className="border border-violet-900/50 p-2">{children}</td>,
       code: ({ className, children }) => {
         const value = String(children).trim();
+        const widgetKind = /^language-(chart|card|loading|form)$/.exec(className ?? '')?.[1];
+        if (widgetKind) return <ChatDataWidget kind={widgetKind} raw={value} />;
         if (className === 'language-progress' && /^\d{1,3}$/.test(value) && Number(value) <= 100) {
           return <span className="block p-2"><span className="block text-xs text-violet-200">Postęp deklarowany przez nadawcę: {value}%</span><progress className="mt-2 h-2 w-full accent-violet-500" max={100} value={Number(value)} /></span>;
         }
