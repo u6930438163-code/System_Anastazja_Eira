@@ -1,0 +1,29 @@
+name: Regenerate dependency lockfile
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repair-lockfile.yml']
+permissions:
+  contents: read
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch exact revision
+        env:
+          REPO: ${{ github.repository }}
+          REV: ${{ github.sha }}
+        run: |
+          git init .
+          git fetch --depth=1 "https://github.com/$REPO.git" "$REV"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$REV"
+      - name: Regenerate and verify
+        run: |
+          npm exec --yes --package=bun@1.4.5 -- bun install --ignore-scripts
+          npm exec --yes --package=bun@1.4.5 -- bun install --frozen-lockfile --ignore-scripts
+          git diff -- bun.lock
+          echo 'LOCKFILE_BEGIN'
+          cat bun.lock
+          echo 'LOCKFILE_END'
